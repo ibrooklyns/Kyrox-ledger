@@ -1872,6 +1872,7 @@ internal fun AccountCard(
     // Long press on the card opens the same Check in dialog as the Check in button: "same task or a new one"
     // when the account is ready, or the "this replaces the running timer" confirmation when it is waiting
     // (the button reads Restart then). Undo is never triggered from here.
+    val editGuard = remember(a.id) { TaskEditGuard() }
     var longAsk by remember(a.id) { mutableStateOf(false) }
     var longRestart by remember(a.id) { mutableStateOf(false) }
     val openCheckIn: (() -> Unit)? =
@@ -1881,7 +1882,8 @@ internal fun AccountCard(
         a = a, now = now, task = composeTask(a.displayTitle, a.displayDetails),
         askTask = longAsk, confirmRestart = longRestart,
         onClose = { longAsk = false; longRestart = false },
-        onCheckIn = onCheckIn, cycleMinutes = cycleMinutes, cardOrigin = cardOrigin
+        onCheckIn = onCheckIn, cycleMinutes = cycleMinutes, cardOrigin = cardOrigin,
+        onTaskReplaced = { editGuard.discard = true }
     )
 
     Column(
@@ -2060,6 +2062,7 @@ internal fun AccountCard(
                 onCopyEmail = onCopyEmail,
                 copiedEmail = copiedEmail,
                 cardOrigin = cardOrigin,
+                editGuard = editGuard,
                 // Done on valid text closes the card; only ever collapses, never opens.
                 onCollapse = {
                     if (expanded) {
@@ -2280,13 +2283,16 @@ private fun CheckInDialogs(
     cycleMinutes: Int,
     cardOrigin: CardOrigin?,
     confirmUndo: Boolean = false,
-    onUndo: () -> Unit = {}
+    onUndo: () -> Unit = {},
+    /** Called when the person picked a new task title, before the check-in is sent. */
+    onTaskReplaced: () -> Unit = {}
 ) {
     if (askTask) {
         CheckInChoiceDialog(
             accountName = a.name,
             currentTask = taskLabelOf(task),
             onConfirm = { choice ->
+                if (choice is CheckInChoice.NewTask) onTaskReplaced()
                 onClose()
                 onCheckIn(if (choice is CheckInChoice.NewTask) choice.title else task)
             },
@@ -2325,6 +2331,7 @@ private fun ExpandedPanel(
     onCopyEmail: () -> Unit,
     copiedEmail: Boolean,
     cardOrigin: CardOrigin? = null,
+    editGuard: TaskEditGuard? = null,
     onCollapse: () -> Unit
 ) {
     val p = LocalPalette.current
@@ -2346,7 +2353,8 @@ private fun ExpandedPanel(
         a = a, now = now, task = current, askTask = askTask, confirmRestart = confirmRestart,
         onClose = { askTask = false; confirmRestart = false; confirmUndo = false },
         onCheckIn = onCheckIn, cycleMinutes = cycleMinutes, cardOrigin = cardOrigin,
-        confirmUndo = confirmUndo, onUndo = onCancelCheckIn
+        confirmUndo = confirmUndo, onUndo = onCancelCheckIn,
+        onTaskReplaced = { editGuard?.discard = true }
     )
     if (timerDialog) {
         TimerDialog(
@@ -2466,7 +2474,8 @@ private fun ExpandedPanel(
             modifier = Modifier.fillMaxWidth(),
             onText = { current = it; if (it.isNotEmpty()) cleared = null },
             onDone = onCollapse,
-            onFinish = onFinishTask
+            onFinish = onFinishTask,
+            guard = editGuard
         )
         Spacer(Modifier.height(2.dp))
         Text(

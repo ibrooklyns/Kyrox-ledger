@@ -1003,6 +1003,17 @@ fun AutosaveField(
 }
 
 /**
+ * Set by a card when a check-in replaces its task with a new title, so the task editor on that same card
+ * never writes its older text back over it (the card can leave composition before the editor sees the new task).
+ */
+class TaskEditGuard {
+    @Volatile var discard = false
+}
+
+/** The editor commits or finishes only for text the person typed, and never after a check-in replaced the task. */
+internal fun shouldCommitTaskEdit(touched: Boolean, discarded: Boolean): Boolean = touched && !discarded
+
+/**
  * The task editor: a one-line **Title** (required, at most [TASK_TITLE_MAX] characters, with a live
  * counter) and optional multi-line **Details**. The task itself autosaves while editing, but the
  * activity log is committed once when the user presses Done or closes the editor. A title is
@@ -1018,7 +1029,9 @@ fun TaskFields(
     /** Called after Done in the Details field when there is a title. */
     onDone: (() -> Unit)? = null,
     /** Called once the editing session is finished, after the final autosave is queued. */
-    onFinish: ((String) -> Unit)? = null
+    onFinish: ((String) -> Unit)? = null,
+    /** Shared with the card's check-in dialogs; see [TaskEditGuard]. */
+    guard: TaskEditGuard? = null
 ) {
     val p = LocalPalette.current
     var title by remember { mutableStateOf(savedTitle) }
@@ -1032,6 +1045,9 @@ fun TaskFields(
     val save by rememberUpdatedState(onSave)
     // Last text handed to onSave since the saved task last changed, so Done + collapse never writes twice.
     val sent = remember { arrayOfNulls<String>(1) }
+    // True once the person has typed in a field since the task last changed from outside. Without it, a
+    // card that leaves composition right after a check-in would save its stale text over the new task.
+    val touched = remember { booleanArrayOf(false) }
     LaunchedEffect(savedTitle, savedDetails) {
         sent[0] = null
         // The task changed from outside (New task, Undo, cancelled check-in): show it. A save of
@@ -1039,12 +1055,14 @@ fun TaskFields(
         if (titleNow.trim() != savedTitle.trim() || detailsNow.trim() != savedDetails.trim()) {
             title = savedTitle
             details = savedDetails
+            touched[0] = false
         }
+        guard?.discard = false
     }
     val flush = {
         val t = titleNow.trim()
         val d = detailsNow.trim()
-        if (t.isNotEmpty() && (t != savedTitleNow.trim() || d != savedDetailsNow.trim())) {
+        if (shouldCommitTaskEdit(touched[0], guard?.discard == true) && t.isNotEmpty() && (t != savedTitleNow.trim() || d != savedDetailsNow.trim())) {
             val text = composeTask(t, d)
             if (text != sent[0]) {
                 sent[0] = text
@@ -1063,7 +1081,9 @@ fun TaskFields(
     DisposableEffect(Unit) {
         onDispose {
             flush()
-            finish?.invoke(composeTask(titleNow.trim(), detailsNow.trim()))
+            if (shouldCommitTaskEdit(touched[0], guard?.discard == true)) {
+                finish?.invoke(composeTask(titleNow.trim(), detailsNow.trim()))
+            }
         }
     }
     val owner = LocalLifecycleOwner.current
@@ -1078,7 +1098,7 @@ fun TaskFields(
     Column(modifier) {
         IosField(
             value = title,
-            onChange = { title = it; if (it.isNotBlank()) nudge = false; onText(composeTask(it, details)) },
+            onChange = { title = it; touched[0] = true; if (it.isNotBlank()) nudge = false; onText(composeTask(it, details)) },
             placeholder = "Task title",
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -1098,7 +1118,7 @@ fun TaskFields(
         Spacer(Modifier.height(8.dp))
         IosField(
             value = details,
-            onChange = { details = it; onText(composeTask(title, it)) },
+            onChange = { details = it; touched[0] = true; onText(composeTask(title, it)) },
             placeholder = "Details (optional)",
             modifier = Modifier.fillMaxWidth(),
             singleLine = false,
