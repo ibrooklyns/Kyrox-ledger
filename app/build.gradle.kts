@@ -18,8 +18,11 @@ android {
         applicationId = "com.kyrox.ledger"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "3.2"
+        // On GitHub the build's run number becomes the version, so every build is told apart
+        // (shown in Settings, and always higher than the one before so it installs over it).
+        val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = runNumber ?: 8
+        versionName = if (runNumber != null) "3.2.$runNumber" else "3.2"
     }
 
     // A fixed signing key: every new build installs over the old one and keeps your data.
