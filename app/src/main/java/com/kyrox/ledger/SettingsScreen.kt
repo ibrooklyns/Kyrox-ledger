@@ -2019,16 +2019,23 @@ fun SettingsScreen(
                         },
                         icon = { SettingsIcon(SettingsIconKind.Permissions, p.sub) }, inGroup = true, topDivider = true
                     ) {
-                        ReliabilityRow("Notifications", notificationsAllowed) {
-                            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                        // Only the checks that need a fix are listed; permissions that are already OK stay hidden.
+                        if (!notificationsAllowed) {
+                            ReliabilityRow("Notifications", false) {
+                                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                            }
                         }
-                        Hairline()
-                        ReliabilityRow("Exact alarms", exactAllowed) {
-                            if (Build.VERSION.SDK_INT >= 31) context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+                        if (!exactAllowed) {
+                            if (!notificationsAllowed) Hairline()
+                            ReliabilityRow("Exact alarms", false) {
+                                if (Build.VERSION.SDK_INT >= 31) context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+                            }
                         }
-                        Hairline()
-                        ReliabilityRow("Battery optimization", batteryAllowed) {
-                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        if (!batteryAllowed) {
+                            if (!notificationsAllowed || !exactAllowed) Hairline()
+                            ReliabilityRow("Battery optimization", false) {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
                         }
                         Text("Some phone makers (for example Xiaomi MIUI and HyperOS) also limit background work. If reminders are late, allow Autostart and set battery saver to No restrictions for this app.", color = p.faint, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
                     }
