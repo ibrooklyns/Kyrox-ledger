@@ -4,6 +4,7 @@ on:
     paths: ['project.zip']
 permissions:
   contents: write
+  actions: write
 jobs:
   apply:
     runs-on: ubuntu-latest
@@ -19,3 +20,7 @@ jobs:
           git add -A
           git commit -m "Update from zip" || exit 0
           git push
+      - name: Start the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build.yml --ref main
