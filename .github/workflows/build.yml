@@ -15,8 +15,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
-      - run: gradle assembleDebug
+      - name: Restore signing key
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/ledger.keystore
+          printf "storePassword=%s\nkeyPassword=%s\n" "${{ secrets.STORE_PASSWORD }}" "${{ secrets.KEY_PASSWORD }}" > keystore.properties
+      - run: gradle assembleRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: kyrox-ledger-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: kyrox-ledger
+          path: app/build/outputs/apk/release/*.apk
