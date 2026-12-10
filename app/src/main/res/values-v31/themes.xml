@@ -1,0 +1,9 @@
+<resources>
+    <!-- Android 12+: the system splash is plain black with an invisible icon. The logo and name fade in
+         from the in-app launch splash (LaunchSplash.kt), so nothing jumps between the two. -->
+    <style name="Theme.KyroxLedger" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_blank</item>
+    </style>
+</resources>

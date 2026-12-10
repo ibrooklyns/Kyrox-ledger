@@ -1,0 +1,149 @@
+package com.kyrox.ledger
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+
+// =============================================================================================
+// Dialogs.
+//
+// EVERY dialog in the app goes through [GlassDialogShell] (or [GlassDialog], which adds the usual
+// title / text / buttons layout), so they all share one look and one size rule:
+//   * material: the nav bar's live blur and tint (BlurPanel, tinted), so the Transparency setting
+//     and Power save apply to dialogs exactly as they do to the nav bar;
+//   * size: as narrow as the content allows (never below [DialogMinWidth], never above
+//     [DialogMaxWidth] or the screen less margins) and as tall as the content needs.
+// Content that cannot report its natural width (text fields, canvases, wrapping grids) passes a
+// fixed `width` instead.
+// =============================================================================================
+
+// Big, soft corners (iOS-style alert card). Every dialog and floating card follows this one value.
+private val DialogCorner = AppCardCorner
+private val DialogMinWidth = 260.dp
+private val DialogMaxWidth = 340.dp
+private val DialogScreenMargin = 24.dp
+
+/**
+ * The glass card of a dialog, with no padding or layout of its own: [content] fills it.
+ * [width] = null hugs the content; a value fixes the width (still capped to fit the screen).
+ */
+@Composable
+fun GlassDialogShell(
+    onDismissRequest: () -> Unit,
+    width: Dp? = null,
+    /** Applied to the whole card (blur and content together), e.g. a graphicsLayer for open/close motion. */
+    cardModifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(DialogCorner)
+    // Tells MainScreen to blur the screen behind this dialog, like it does for sheets.
+    DisposableEffect(Unit) { OpenDialogs.count++; onDispose { OpenDialogs.count-- } }
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(Modifier.padding(horizontal = DialogScreenMargin).then(cardModifier).clip(shape)) {
+            BlurPanel(Modifier.matchParentSize(), topCorner = DialogCorner, tinted = true, allCorners = true)
+            Column(
+                Modifier.then(
+                    if (width != null) Modifier.width(width)
+                    else Modifier.widthIn(min = DialogMinWidth, max = DialogMaxWidth).width(IntrinsicSize.Max)
+                ),
+                content = content
+            )
+        }
+    }
+}
+
+/**
+ * A floating glass card for forms and lists that used to be bottom sheets: same material and corner as
+ * every dialog, centred, [width] wide, and never taller than 86% of the screen (content scrolls inside it).
+ * [content] receives [close], which just dismisses.
+ */
+@Composable
+fun GlassFloatingCard(
+    onDismiss: () -> Unit,
+    width: Dp = 340.dp,
+    content: @Composable ColumnScope.(close: () -> Unit) -> Unit
+) {
+    val maxHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * 0.86f
+    GlassDialogShell(onDismiss, width) {
+        Column(
+            Modifier
+                .heightIn(max = maxHeight)
+                .imePadding()
+                .padding(top = 24.dp)
+        ) { content(onDismiss) }
+    }
+}
+
+/**
+ * Title, body and buttons in one glass card. Drop-in for the Material AlertDialog the app used before:
+ * same slots, same button order (dismiss on the left of confirm), no Material surface.
+ */
+@Composable
+fun GlassDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    dismissButton: (@Composable () -> Unit)? = null,
+    width: Dp? = null
+) {
+    val p = LocalPalette.current
+    GlassDialogShell(onDismissRequest, width) {
+        Column(Modifier.padding(start = 26.dp, end = 26.dp, top = 26.dp, bottom = 14.dp)) {
+            if (title != null) {
+                CompositionLocalProvider(LocalContentColor provides p.text) {
+                    ProvideTextStyle(TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold)) { title() }
+                }
+            }
+            if (text != null) {
+                if (title != null) Spacer(Modifier.height(12.dp))
+                CompositionLocalProvider(LocalContentColor provides p.sub) {
+                    ProvideTextStyle(TextStyle(fontSize = 14.sp, lineHeight = 19.sp)) { text() }
+                }
+            }
+            Row(
+                Modifier.align(Alignment.End).padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                dismissButton?.invoke()
+                confirmButton()
+            }
+        }
+    }
+}
+
+/** How many glass dialogs are on screen; MainScreen blurs the background while this is above zero. */
+object OpenDialogs { var count by mutableStateOf(0) }

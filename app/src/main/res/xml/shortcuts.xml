@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="check_in_next"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_check_in"
+        android:shortcutShortLabel="@string/shortcut_check_in_short"
+        android:shortcutLongLabel="@string/shortcut_check_in_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled">
+        <intent
+            android:action="com.kyrox.ledger.action.SHORTCUT_CHECK_IN_NEXT"
+            android:targetPackage="com.kyrox.ledger"
+            android:targetClass="com.kyrox.ledger.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_prompts"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_prompts"
+        android:shortcutShortLabel="@string/shortcut_prompts_short"
+        android:shortcutLongLabel="@string/shortcut_prompts_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled">
+        <intent
+            android:action="com.kyrox.ledger.action.SHORTCUT_OPEN_PROMPTS"
+            android:targetPackage="com.kyrox.ledger"
+            android:targetClass="com.kyrox.ledger.MainActivity" />
+    </shortcut>
+</shortcuts>
