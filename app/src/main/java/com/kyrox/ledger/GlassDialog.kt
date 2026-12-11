@@ -88,10 +88,11 @@ fun GlassDialogShell(
     ) {
         // Same dim as the bottom sheets' scrim (GlassScrim), instead of the system's own dialog dim.
         val dialogView = LocalView.current
+        val scrim = glassScrim()
         SideEffect {
             (dialogView.parent as? DialogWindowProvider)?.window?.let { w ->
                 w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                w.setDimAmount(GlassScrim)
+                w.setDimAmount(scrim)
             }
         }
         Box(Modifier.padding(horizontal = DialogScreenMargin).then(cardModifier).clip(shape)) {

@@ -63,7 +63,9 @@ class Palette(
     /** [panel] with the soft accent tint; used by the bottom nav bar only (sheets keep [panel]). */
     val navPanel: Color = panel,
     /** Theme-contents accent (already contrast-checked), or null = Auto: keep the theme's colours. */
-    val contentAccent: Color? = null
+    val contentAccent: Color? = null,
+    /** The Transparency setting, 0..1 (0 = solid, no glass look). Read by [glassScrim]. */
+    val transparency: Float = 0.5f
 )
 
 private val LightPalette = Palette(
@@ -236,7 +238,8 @@ private fun Palette.tuned(a: Appearance): Palette {
         elev1 = elev1, elev2 = elev2, elev3 = elev3,
         navPanel = panel
             .softTint(if (dark && a.glassTint) Color.White else null, GLASS_TINT)
-            .softTint(pick).scaled(m), contentAccent = content
+            .softTint(pick).scaled(m), contentAccent = content,
+        transparency = a.transparency
     )
 }
 

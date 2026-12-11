@@ -51,6 +51,19 @@ object BlurSource {
 
 private const val BLUR_RADIUS = 25f
 
+/** Dim for people who don't want the glass look (Power save, or Transparency at 0): the page goes clearly darker. */
+const val SolidScrim = 0.60f
+
+/**
+ * The dim behind dialogs, cards and sheets: [GlassScrim] normally, [SolidScrim] in Power save or with the
+ * Transparency setting at 0, where the cards are solid and the page behind should recede.
+ */
+@Composable
+fun glassScrim(): Float {
+    val solid = PowerSave.on || LocalPalette.current.transparency <= 0.02f
+    return if (solid) SolidScrim else GlassScrim
+}
+
 /** How much the page behind dialogs, cards and sheets is blurred: very slight. Raise for a stronger effect. */
 val PageBlur = 3.dp
 
