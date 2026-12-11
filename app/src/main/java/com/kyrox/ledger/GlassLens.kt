@@ -101,7 +101,6 @@ class GlassLensView(context: Context) : View(context) {
     /** Straight (non-premultiplied) ARGB tint laid over the refracted backdrop. */
     var tint: Int = 0
 
-    private var lastGeom = FloatArray(0)
     private var node: RenderNode? = null
     private var shader: RuntimeShader? = null
     private val loc = IntArray(2)
@@ -111,35 +110,12 @@ class GlassLensView(context: Context) : View(context) {
         setWillNotDraw(false)
     }
 
-    /** > 0 for the nav bar's lens: one slow refresh while idle. Dialog lenses leave it 0 and freeze when idle. */
-    var idleTickMs: Long = 0L
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        BlurActivity.register(this)
-        BlurActivity.poke()
-        BlurActivity.wake()
-    }
-
-    override fun onDetachedFromWindow() {
-        BlurActivity.unregister(this)
-        node = null
-        super.onDetachedFromWindow()
-    }
-
     override fun onDraw(canvas: Canvas) {
         // Keep following whatever scrolls behind the bar and whatever the pill springs do.
-        BlurActivity.next(this, idleTickMs)
+        postInvalidateOnAnimation()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val src = BlurSource.view ?: return
         val g = geom?.invoke() ?: return
-        // The pill moved, stretched or faded (tab change, back press): full rate until it settles.
-        var moved = g.size != lastGeom.size
-        if (!moved) for (i in g.indices) if (g[i] != lastGeom[i]) { moved = true; break }
-        if (moved) {
-            lastGeom = g.copyOf()
-            BlurActivity.poke()
-        }
         if (width <= 0 || height <= 0 || g.size < 7 || g[5] <= 0.01f) return
         val rc = canvas as? RecordingCanvas ?: return
         if (!canvas.isHardwareAccelerated) return

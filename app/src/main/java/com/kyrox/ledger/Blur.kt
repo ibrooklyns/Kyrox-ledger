@@ -43,56 +43,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 // drawn into the panel. It needs Android 12 (API 31); older phones get a plain tinted panel.
 // =============================================================================================
 
-/**
- * Decides when the glass redraws, so it costs next to nothing while nothing moves.
- *
- *  * Active (a touch, a panel opening, the nav pill moving, a size change, within the last [ACTIVE_MS]): every
- *    glass view redraws on every frame, so the blur follows the page exactly.
- *  * Idle: the loop STOPS. Dialogs, floating cards, menus and sheets freeze on the last frame they drew: no
- *    re-recording of the page, no per-frame work, nothing updates under an open card. The nav bar keeps one
- *    slow safety refresh ([NAV_SAFETY_MS]) in case the page behind it changed without a touch (data arriving).
- *  * Paused (app in recents / background): everything stops.
- * Any [poke] after an idle spell wakes every registered view again.
- */
-object BlurActivity {
-    private const val ACTIVE_MS = 1600L
-    const val NAV_SAFETY_MS = 2000L
-    @Volatile private var last = 0L
-    private val views = HashSet<View>()
-
-    /** The app is not in the foreground (recents, another app, screen off): the glass does nothing at all. */
-    @Volatile var paused = false
-
-    fun register(v: View) { views.add(v) }
-    fun unregister(v: View) { views.remove(v) }
-
-    /** Something may have moved (touch, a panel opening, the pill springing): redraw at full rate for a while. */
-    fun poke() {
-        val wasIdle = !active()
-        last = android.os.SystemClock.uptimeMillis()
-        if (wasIdle) wake()
-    }
-
-    /** Restarts every glass view's loop (they stop themselves when idle or paused). */
-    fun wake() {
-        for (v in views.toList()) v.postInvalidateOnAnimation()
-    }
-
-    fun active(): Boolean = android.os.SystemClock.uptimeMillis() - last < ACTIVE_MS
-
-    /**
-     * Asks [v] for its next frame: the next vsync while active. Idle: nothing, except [idleTickMs] > 0 (the nav
-     * bar) which refreshes slowly. Paused: nothing.
-     */
-    fun next(v: View, idleTickMs: Long = 0L) {
-        when {
-            paused -> Unit
-            active() -> v.postInvalidateOnAnimation()
-            idleTickMs > 0L -> v.postInvalidateDelayed(idleTickMs)
-        }
-    }
-}
-
 /** The view whose pixels are blurred behind nav bar and sheets (the main content layer). */
 object BlurSource {
     @Volatile
@@ -157,26 +107,6 @@ class BlurPanelView(context: Context) : View(context) {
         setWillNotDraw(false)
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        BlurActivity.register(this)
-        // A panel that just appeared (dialog, sheet, menu) animates in: draw it at full rate for a moment.
-        BlurActivity.poke()
-        BlurActivity.wake()
-    }
-
-    override fun onDetachedFromWindow() {
-        BlurActivity.unregister(this)
-        node = null
-        super.onDetachedFromWindow()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        // The card grew, shrank or moved (keyboard, content change): re-capture, then settle again.
-        BlurActivity.poke()
-    }
-
     fun configure(pill: Boolean, allCorners: Boolean, corner: Float, tint: Int, stroke: Int) {
         this.pill = pill
         this.allCorners = allCorners
@@ -201,7 +131,7 @@ class BlurPanelView(context: Context) : View(context) {
         drawSkin(canvas, blurred)
         super.draw(canvas)
         // Keep redrawing so the blur follows whatever scrolls behind the panel.
-        BlurActivity.next(this, if (pill) BlurActivity.NAV_SAFETY_MS else 0L)
+        postInvalidateOnAnimation()
     }
 
     private fun radius(): Float = if (pill) height / 2f else corner

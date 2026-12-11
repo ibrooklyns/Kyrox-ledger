@@ -219,29 +219,14 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** Any touch means the page may be scrolling: the glass redraws at full rate (see BlurActivity). */
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        BlurActivity.poke()
-        return super.dispatchTouchEvent(ev)
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
     }
 
-    override fun onPause() {
-        // Recents, another app, screen off: stop competing with the system for the GPU.
-        BlurActivity.paused = true
-        super.onPause()
-    }
-
     override fun onResume() {
         super.onResume()
-        BlurActivity.paused = false
-        BlurActivity.poke()
-        BlurActivity.wake()
         // Pulls in check-ins made from the notification and re-arms alarms.
         vm.reload()
         AppLock.onForegrounded()

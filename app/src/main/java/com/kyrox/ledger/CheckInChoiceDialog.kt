@@ -138,13 +138,13 @@ fun CheckInChoiceDialog(
     val open = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        open.animateTo(1f, tween(if (reduceMotion) 100 else 200, easing = FastOutSlowInEasing))
+        open.animateTo(1f, tween(if (reduceMotion) 120 else 340, easing = FastOutSlowInEasing))
     }
     fun finish(action: () -> Unit) {
         if (closing) return
         closing = true
         scope.launch {
-            open.animateTo(0f, tween(if (reduceMotion) 90 else 150, easing = FastOutLinearInEasing))
+            open.animateTo(0f, tween(if (reduceMotion) 100 else 260, easing = FastOutLinearInEasing))
             action()
         }
     }
