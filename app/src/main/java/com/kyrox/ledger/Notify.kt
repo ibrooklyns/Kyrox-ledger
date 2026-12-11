@@ -29,8 +29,12 @@ const val EXTRA_BOOKING_ID = "booking_id"
 const val EXTRA_OPEN_LEDGER = "open_ledger"
 
 private const val PI_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-private const val READY_GROUP = "ready_accounts"
+// ONE group for every notification the app posts (ready, dormant, renewal, booking, automation), so the system
+// shows them together under a single bundle like any other app instead of as separate entries.
+private const val READY_GROUP = "kyrox_ledger_all"
 private const val READY_SUMMARY_ID = 999
+private const val EXTRA_KIND = "ledger_kind"
+private const val KIND_READY = "ready"
 
 object ReminderScheduler {
 
@@ -126,6 +130,18 @@ object NotificationHelper {
             PI_FLAGS
         )
 
+    /** Puts a non-"ready" notification into the shared app group (it alerts on its own; the summary stays silent). */
+    private fun NotificationCompat.Builder.inAppGroup(): NotificationCompat.Builder =
+        setGroup(READY_GROUP).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+
+    /** Cancels [id] and, only if it was really posted, rebuilds the shared summary. */
+    private fun cancelAndRefresh(context: Context, id: Int) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val posted = runCatching { nm.activeNotifications.any { it.id == id } }.getOrDefault(false)
+        NotificationManagerCompat.from(context).cancel(id)
+        if (posted) refreshGroupSummary(context)
+    }
+
     @SuppressLint("MissingPermission")
     fun show(context: Context, a: Account) {
         if (LedgerRepository.isDemoActive()) return
@@ -154,6 +170,7 @@ object NotificationHelper {
         val n = readyBuilder(context, a, channel, open, checkIn)
             .setGroup(READY_GROUP)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .addExtras(android.os.Bundle().apply { putString(EXTRA_KIND, KIND_READY) })
             .build()
 
         NotificationManagerCompat.from(context).notify(notifId(a.id), n)
@@ -225,9 +242,11 @@ object NotificationHelper {
         ensureChannel(context)
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         val all = runCatching { LedgerRepository.active(context).accounts() }.getOrDefault(emptyList())
-        val sample = all.firstOrNull { it.active && it.displayTitle.isNotBlank() }
-            ?: all.firstOrNull { it.active } ?: all.firstOrNull()
+        // A different real account each time (never the one used for the previous test while others exist).
+        val pool = all.filter { it.active }.ifEmpty { all }
+        val sample = pool.filter { it.id != lastTestAccountId }.ifEmpty { pool }.randomOrNull()
             ?: Account(id = 0L, name = "Test account", email = "test@example.com", taskTitle = "Write product description")
+        lastTestAccountId = sample.id
         val dismiss = PendingIntent.getBroadcast(
             context, 900_002,
             Intent(context, TestAlarmReceiver::class.java).setAction(ACTION_DISMISS_TEST),
@@ -237,6 +256,8 @@ object NotificationHelper {
         val n = readyBuilder(context, sample, CHANNEL_ID, appPendingIntent(context), checkIn).build()
         NotificationManagerCompat.from(context).notify(TEST_NOTIFICATION_ID, n)
     }
+
+    @Volatile private var lastTestAccountId: Long = -1L
 
     const val ACTION_DISMISS_TEST = "com.kyrox.ledger.action.DISMISS_TEST"
     const val TEST_NOTIFICATION_ID = 900_001
@@ -281,16 +302,19 @@ object NotificationHelper {
             nm.cancel(READY_SUMMARY_ID)
             return
         }
+        val readyChildren = children.filter { it.notification.extras.getString(EXTRA_KIND) == KIND_READY }
+        val onlyReady = children.size == readyChildren.size
         val names = children.map { sbn ->
             sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
                 ?: "Account"
         }.toMutableList().apply { if (postedMissing) add(justPosted!!.name) }
-        val allQuiet = children.all { it.notification.channelId == QUIET_CHANNEL_ID } &&
+        val quietChannels = setOf(QUIET_CHANNEL_ID, "dormant_alerts", "renewal_reminders")
+        val allQuiet = children.all { it.notification.channelId in quietChannels } &&
             (!postedMissing || justPosted!!.quietAlerts)
         val summaryChannel = if (allQuiet) QUIET_CHANNEL_ID else CHANNEL_ID
         // Tapping the bundle opens a profile too: the account just posted, else the newest ready one.
         val openId: Long? = justPosted?.id
-            ?: children.maxByOrNull { it.postTime }?.let { (it.id - 1000).toLong() }
+            ?: readyChildren.maxByOrNull { it.postTime }?.let { (it.id - 1000).toLong() }
         val summaryOpen = if (openId != null) PendingIntent.getActivity(
             context, READY_SUMMARY_ID,
             Intent(context, MainActivity::class.java)
@@ -298,12 +322,17 @@ object NotificationHelper {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PI_FLAGS
         ) else appPendingIntent(context)
-        val title = if (count == 1) "1 account ready" else "$count accounts ready"
+        val title = when {
+            onlyReady && count == 1 -> "1 account ready"
+            onlyReady -> "$count accounts ready"
+            count == 1 -> "1 Ledger notification"
+            else -> "$count Ledger notifications"
+        }
         val summary = NotificationCompat.Builder(context, summaryChannel)
             .setSmallIcon(R.drawable.ic_stat_kyrox)
             .setColor(PRISM_ACCENT)
             .setContentTitle(title)
-            .setContentText("Tap to view ready accounts")
+            .setContentText(if (onlyReady) "Tap to view ready accounts" else "Tap to open Ledger")
             .setStyle(NotificationCompat.InboxStyle().setBigContentTitle(title).also { style -> names.forEach { style.addLine(it) } })
             .setGroup(READY_GROUP)
             .setGroupSummary(true)
@@ -339,8 +368,10 @@ object NotificationHelper {
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(open)
             .setAutoCancel(true)
+            .inAppGroup()
             .build()
         NotificationManagerCompat.from(context).notify(DORMANT_NOTIFICATION_ID, notification)
+        refreshGroupSummary(context)
     }
 
     @SuppressLint("MissingPermission")
@@ -366,12 +397,14 @@ object NotificationHelper {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(open)
             .setAutoCancel(true)
+            .inAppGroup()
             .build()
         NotificationManagerCompat.from(context).notify(requestCode, notification)
+        refreshGroupSummary(context)
     }
 
     fun cancelBooking(context: Context, bookingId: Long) {
-        NotificationManagerCompat.from(context).cancel(400_000 + bookingId.toInt())
+        cancelAndRefresh(context, 400_000 + bookingId.toInt())
     }
 
     @SuppressLint("MissingPermission")
@@ -385,16 +418,17 @@ object NotificationHelper {
             .setSmallIcon(R.drawable.ic_stat_kyrox).setColor(Color.rgb(255, 149, 0))
             .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_LOW).setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setContentIntent(open).setAutoCancel(true).build()
+            .setContentIntent(open).setAutoCancel(true).inAppGroup().build()
         NotificationManagerCompat.from(context).notify(30_000 + account.id.toInt(), n)
+        refreshGroupSummary(context)
     }
 
     fun cancelRenewal(context: Context, accountId: Long) {
-        NotificationManagerCompat.from(context).cancel(30_000 + accountId.toInt())
+        cancelAndRefresh(context, 30_000 + accountId.toInt())
     }
 
     fun cancelDormant(context: Context) {
-        NotificationManagerCompat.from(context).cancel(DORMANT_NOTIFICATION_ID)
+        cancelAndRefresh(context, DORMANT_NOTIFICATION_ID)
     }
 
     private const val DORMANT_NOTIFICATION_ID = 998
@@ -795,8 +829,10 @@ object AutomationFeedback {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup(READY_GROUP).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .build()
         NotificationManagerCompat.from(context).notify(SUCCESS_BASE + account.id.toInt(), n)
+        NotificationHelper.refreshGroupSummary(context)
     }
 
     fun noReadyAccounts(context: Context) {
@@ -812,8 +848,10 @@ object AutomationFeedback {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup(READY_GROUP).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .build()
         NotificationManagerCompat.from(context).notify(NO_READY_ID, n)
+        NotificationHelper.refreshGroupSummary(context)
     }
 
     fun failure(context: Context, title: String, text: String) {
@@ -821,8 +859,11 @@ object AutomationFeedback {
         ensureChannel(context)
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_kyrox).setContentTitle(title).setContentText(text)
-            .setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_DEFAULT).build()
+            .setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup(READY_GROUP).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .build()
         NotificationManagerCompat.from(context).notify(NO_READY_ID - 1, n)
+        NotificationHelper.refreshGroupSummary(context)
     }
 }
 
