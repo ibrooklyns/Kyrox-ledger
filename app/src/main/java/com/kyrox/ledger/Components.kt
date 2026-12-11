@@ -1254,7 +1254,7 @@ object OpenSheets {
 @Composable
 fun GlassSheet(
     onDismiss: () -> Unit,
-    scrimAlpha: Float = 0.30f,
+    scrimAlpha: Float = GlassScrim,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit
 ) {
     val p = LocalPalette.current

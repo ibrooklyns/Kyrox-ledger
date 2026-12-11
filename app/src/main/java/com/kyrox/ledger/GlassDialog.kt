@@ -19,6 +19,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import android.view.WindowManager
 import androidx.compose.ui.viewinterop.AndroidView
 import android.os.Build
 import androidx.compose.ui.text.TextStyle
@@ -76,6 +80,14 @@ fun GlassDialogShell(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        // Same dim as the bottom sheets' scrim (GlassScrim), instead of the system's own dialog dim.
+        val dialogView = LocalView.current
+        SideEffect {
+            (dialogView.parent as? DialogWindowProvider)?.window?.let { w ->
+                w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                w.setDimAmount(GlassScrim)
+            }
+        }
         Box(Modifier.padding(horizontal = DialogScreenMargin).then(cardModifier).clip(shape)) {
             BlurPanel(Modifier.matchParentSize(), topCorner = DialogCorner, tinted = true, allCorners = true)
             // Same refraction lens as the nav bar's pill (dark themes, Android 13+, not in Power save): the page
@@ -84,7 +96,9 @@ fun GlassDialogShell(
             val pal = LocalPalette.current
             if (pal.dark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !PowerSave.on) {
                 val cornerPx = with(LocalDensity.current) { DialogCorner.toPx() }
-                val lensTint = pal.navPanel.copy(alpha = pal.navPanel.alpha * 0.8f).toArgb()
+                // Exactly the tint of the blurred panel under it (BlurPanel), so the card looks the same with or
+                // without the lens. (It used to be 20% thinner here, which made lens cards the most see-through.)
+                val lensTint = pal.navPanel.cardSolid().toArgb()
                 val buf = remember { FloatArray(7) }
                 AndroidView(
                     factory = { ctx -> GlassLensView(ctx) },

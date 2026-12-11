@@ -49,6 +49,24 @@ object BlurSource {
 
 private const val BLUR_RADIUS = 25f
 
+/**
+ * ONE dim for everything that floats over the page: dialogs, floating cards and bottom sheets. Before, dialogs
+ * took the system window dim (a different, darker value) and sheets a 0.30 scrim, so the same page looked
+ * lighter or darker behind each kind of card.
+ */
+const val GlassScrim = 0.30f
+
+/**
+ * Large glass surfaces (dialogs, floating cards, popup menus, sheets) keep at least this share of their tint
+ * opaque, whatever the Transparency setting says. The page behind them is live, so a see-through tint made every
+ * card take the colour of whatever sat behind it (a blue Running pill = a navy card, a white avatar = a light
+ * smear). The slider still works; it just moves within the upper part of the range. The nav bar is not affected.
+ */
+const val GlassCardBase = 0.4f
+
+/** Raises the alpha of a glass tint to [GlassCardBase] + (1 - [GlassCardBase]) * alpha. */
+fun Color.cardSolid(): Color = copy(alpha = GlassCardBase + (1f - GlassCardBase) * alpha)
+
 class BlurPanelView(context: Context) : View(context) {
 
     private var pill = false
@@ -170,7 +188,9 @@ fun BlurPanel(
     val p = LocalPalette.current
     val density = LocalDensity.current
     val cornerPx = with(density) { topCorner.toPx() }
-    val tint = (if (tinted) p.navPanel else p.panel).toArgb()
+    val base = if (tinted) p.navPanel else p.panel
+    // The nav bar and the small pills keep the see-through tint; every large surface uses the steadier one.
+    val tint = (if (pill) base else base.cardSolid()).toArgb()
     val stroke = if (rim) p.hairline.toArgb() else 0
     if (PowerSave.on) {
         // Power save: no live blur and no per-frame redraw. A plain, nearly opaque panel in the same tint,

@@ -197,7 +197,7 @@ fun ContentLayer(vm: MainViewModel) {
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val blurRadius by animateDpAsState(
-        if (sheets.any { it !is Sheet.Time } || OpenDialogs.count > 0 || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null) 18.dp else 0.dp, pTween(260), label = "blur"
+        if (sheets.any { it !is Sheet.Time } || OpenSheets.count > 0 || OpenDialogs.count > 0 || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null) 18.dp else 0.dp, pTween(260), label = "blur"
     )
     val sheetBlur =
         if (!PowerSave.on && Build.VERSION.SDK_INT >= 31 && blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
@@ -397,7 +397,7 @@ fun OverlayLayer(vm: MainViewModel) {
 
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(
-            visible = sheets.isEmpty() && OpenSheets.count == 0 && !imeOpen,
+            visible = sheets.isEmpty() && OpenSheets.count == 0 && OpenDialogs.count == 0 && !imeOpen,
             enter = fadeIn(pTween(200)),
             exit = fadeOut(pTween(120)),
             modifier = Modifier.align(Alignment.BottomCenter)
