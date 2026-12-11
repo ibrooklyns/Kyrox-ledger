@@ -201,7 +201,6 @@ object LedgerBackup {
             o.put("prevCheckIn", a.prevCheckIn)
             o.put("model", a.model)
             o.put("plan", a.plan.name)
-            o.put("bestFor", skillsToCsv(a.bestFor))
             a.budget?.let { if (it.isFinite()) o.put("budget", it) }
             a.billingDay?.takeIf { it in 1..31 }?.let { o.put("billingDay", it) }
             animalIdOf(a.photo)?.let { o.put("animal", it) }
@@ -323,7 +322,6 @@ object LedgerBackup {
                     plan = Plan.fromDb(o.optString("plan", "FREE")),
                     budget = if (o.has("budget") && !o.isNull("budget")) o.getDouble("budget") else null,
                     billingDay = o.optInt("billingDay", 0).takeIf { it in 1..31 },
-                    bestFor = skillsFromCsv(o.optString("bestFor", "")),
                     currentCheckInId = o.optLong("currentCheckInId", 0L),
                     prevCurrentCheckInId = o.optLong("prevCurrentCheckInId", 0L)
                 )

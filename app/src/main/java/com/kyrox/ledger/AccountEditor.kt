@@ -220,10 +220,9 @@ fun EditorSheet(
         var provider by remember { mutableStateOf(existing?.provider ?: Provider.CLAUDE) }
         var model by remember { mutableStateOf(existing?.model ?: "") }
         var quietAlerts by remember { mutableStateOf(existing?.quietAlerts ?: false) }
-        var bestFor by remember { mutableStateOf(existing?.bestFor ?: emptySet()) }
         // "More details" starts folded; it opens by itself when editing an account that uses it.
         var showDetails by remember {
-            mutableStateOf(!existing?.group.isNullOrBlank() || !existing?.model.isNullOrBlank() || existing?.bestFor?.isNotEmpty() == true)
+            mutableStateOf(!existing?.group.isNullOrBlank() || !existing?.model.isNullOrBlank())
         }
         var pickProvider by remember { mutableStateOf(false) }
         var pending by remember { mutableStateOf<Uri?>(null) }
@@ -416,22 +415,6 @@ fun EditorSheet(
                             last = true
                         )
                         SuggestionRow(modelSuggestions, model) { model = it }
-                        CardDivider()
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            Text("Best for", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("What this account is especially useful for.", color = p.faint, fontSize = 12.sp)
-                            FlowRow(
-                                Modifier.fillMaxWidth().padding(top = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Skill.values().forEach { skill ->
-                                    SuggestionChip(skill.label, skill in bestFor) {
-                                        bestFor = if (skill in bestFor) bestFor - skill else bestFor + skill
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -448,8 +431,8 @@ fun EditorSheet(
                 }
                 // Typing "work " for an existing "Work" joins that group instead of making a twin.
                 val groupToSave = groupSuggestions.firstOrNull { nameKey(it) == nameKey(group) } ?: group
-                if (id == null) vm.addAccount(name, email, groupToSave, provider, pending, model, pickedAnimal, quietAlerts, bestFor)
-                else vm.editAccount(id, name, email, groupToSave, provider, pending, removed, model, pickedAnimal, quietAlerts, bestFor)
+                if (id == null) vm.addAccount(name, email, groupToSave, provider, pending, model, pickedAnimal, quietAlerts)
+                else vm.editAccount(id, name, email, groupToSave, provider, pending, removed, model, pickedAnimal, quietAlerts)
                 close()
             },
             enabled = valid,
