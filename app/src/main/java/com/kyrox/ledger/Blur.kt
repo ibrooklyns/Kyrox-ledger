@@ -43,6 +43,27 @@ import androidx.compose.ui.viewinterop.AndroidView
 // drawn into the panel. It needs Android 12 (API 31); older phones get a plain tinted panel.
 // =============================================================================================
 
+/**
+ * Decides how often the glass redraws. While the user touches the screen (scroll, drag, fling) or something just
+ * changed, panels redraw every frame so the blur follows the page exactly. When nothing has moved for
+ * [ACTIVE_MS] they drop to about 10 frames a second, which a blurred backdrop cannot show but the battery does.
+ */
+object BlurActivity {
+    private const val ACTIVE_MS = 900L
+    private const val IDLE_FRAME_MS = 100L
+    @Volatile private var last = 0L
+
+    /** Something may have moved (touch, a panel opening, the pill springing): redraw at full rate for a while. */
+    fun poke() { last = android.os.SystemClock.uptimeMillis() }
+
+    fun active(): Boolean = android.os.SystemClock.uptimeMillis() - last < ACTIVE_MS
+
+    /** Asks [v] for its next frame: next vsync while active, otherwise a slow tick. */
+    fun next(v: View) {
+        if (active()) v.postInvalidateOnAnimation() else v.postInvalidateDelayed(IDLE_FRAME_MS)
+    }
+}
+
 /** The view whose pixels are blurred behind nav bar and sheets (the main content layer). */
 object BlurSource {
     @Volatile
@@ -107,6 +128,12 @@ class BlurPanelView(context: Context) : View(context) {
         setWillNotDraw(false)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // A panel that just appeared (dialog, sheet, menu) animates in: draw it at full rate for a moment.
+        BlurActivity.poke()
+    }
+
     fun configure(pill: Boolean, allCorners: Boolean, corner: Float, tint: Int, stroke: Int) {
         this.pill = pill
         this.allCorners = allCorners
@@ -131,7 +158,7 @@ class BlurPanelView(context: Context) : View(context) {
         drawSkin(canvas, blurred)
         super.draw(canvas)
         // Keep redrawing so the blur follows whatever scrolls behind the panel.
-        postInvalidateOnAnimation()
+        BlurActivity.next(this)
     }
 
     private fun radius(): Float = if (pill) height / 2f else corner

@@ -133,17 +133,21 @@ internal val CloseParts = listOf("M18 6l-12 12", "M6 6l12 12")
  */
 @Composable
 internal fun Modifier.prismSkin(animate: Boolean = true, shape: Shape = PrismShape): Modifier {
-    val inf = rememberInfiniteTransition(label = "prism-skin")
-    val sweep by inf.animateFloat(
+    // While a dialog, floating card or sheet is open the card behind it holds its pose: no per-frame redraws
+    // behind the glass, and the live blur has nothing to follow. It resumes the moment the overlay closes.
+    val running = OpenDialogs.count == 0 && OpenSheets.count == 0
+    val inf = if (running) rememberInfiniteTransition(label = "prism-skin") else null
+    val sweepAnim = inf?.animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing)),
         label = "prism-sweep"
     )
-    val glow by inf.animateFloat(
+    val glowAnim = inf?.animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(2500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "prism-glow"
     )
+    val held = remember { FloatArray(2) }
     val c = prismColors()
     return this
         .then(
@@ -161,6 +165,10 @@ internal fun Modifier.prismSkin(animate: Boolean = true, shape: Shape = PrismSha
                 Brush.horizontalGradient(listOf(Color.Transparent, c.edgeLight.copy(alpha = if (c.dark) 0.18f else 0.9f), Color.Transparent)),
                 size = Size(w, 1.dp.toPx())
             )
+            val sweep = sweepAnim?.value ?: held[0]
+            val glow = glowAnim?.value ?: held[1]
+            held[0] = sweep
+            held[1] = glow
             val breathe = if (animate) glow else 0f
             val glowRadius = 105.dp.toPx() * (1f + 0.12f * breathe)
             val glowCentre = Offset(w - 35.dp.toPx(), 35.dp.toPx())

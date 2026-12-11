@@ -219,6 +219,12 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** Any touch means the page may be scrolling: the glass redraws at full rate (see BlurActivity). */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        BlurActivity.poke()
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

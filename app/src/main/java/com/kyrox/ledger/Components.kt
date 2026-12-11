@@ -1272,7 +1272,7 @@ fun GlassSheet(
             closing = true
             visible = false
             scope.launch {
-                delay(230)
+                delay(150)
                 dismiss()
             }
         }
@@ -1283,7 +1283,7 @@ fun GlassSheet(
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         visible = true
-        delay(350)
+        delay(220)
         ready = true
     }
     BackHandler(enabled = !closing) { close() }
@@ -1293,8 +1293,8 @@ fun GlassSheet(
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(pTween(220)),
-            exit = fadeOut(pTween(200))
+            enter = fadeIn(pTween(120)),
+            exit = fadeOut(pTween(110))
         ) {
             Box(
                 Modifier
@@ -1307,8 +1307,8 @@ fun GlassSheet(
             val maxSheetHeight = maxHeight * 0.92f
             AnimatedVisibility(
                 visible = visible,
-                enter = slideInVertically(pTween(300)) { it },
-                exit = slideOutVertically(pTween(230)) { it }
+                enter = slideInVertically(pTween(180)) { it },
+                exit = slideOutVertically(pTween(150)) { it }
             ) {
                 Box(
                     Modifier

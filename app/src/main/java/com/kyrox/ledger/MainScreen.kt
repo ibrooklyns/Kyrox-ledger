@@ -199,7 +199,7 @@ fun ContentLayer(vm: MainViewModel) {
     // The page behind dialogs, cards and sheets gets only a VERY slight blur (PageBlur in Blur.kt), so it stays
     // readable like iOS; the glass itself does the real blurring (see BlurPanel).
     val blurRadius by animateDpAsState(
-        if (sheets.any { it !is Sheet.Time } || OpenSheets.count > 0 || OpenDialogs.count > 0 || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null) PageBlur else 0.dp, pTween(260), label = "blur"
+        if (sheets.any { it !is Sheet.Time } || OpenSheets.count > 0 || OpenDialogs.count > 0 || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null) PageBlur else 0.dp, pTween(70), label = "blur"
     )
     val sheetBlur =
         if (!PowerSave.on && Build.VERSION.SDK_INT >= 31 && blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier

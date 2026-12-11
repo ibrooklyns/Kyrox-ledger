@@ -101,6 +101,7 @@ class GlassLensView(context: Context) : View(context) {
     /** Straight (non-premultiplied) ARGB tint laid over the refracted backdrop. */
     var tint: Int = 0
 
+    private var lastGeom = FloatArray(0)
     private var node: RenderNode? = null
     private var shader: RuntimeShader? = null
     private val loc = IntArray(2)
@@ -110,12 +111,24 @@ class GlassLensView(context: Context) : View(context) {
         setWillNotDraw(false)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        BlurActivity.poke()
+    }
+
     override fun onDraw(canvas: Canvas) {
         // Keep following whatever scrolls behind the bar and whatever the pill springs do.
-        postInvalidateOnAnimation()
+        BlurActivity.next(this)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val src = BlurSource.view ?: return
         val g = geom?.invoke() ?: return
+        // The pill moved, stretched or faded (tab change, back press): full rate until it settles.
+        var moved = g.size != lastGeom.size
+        if (!moved) for (i in g.indices) if (g[i] != lastGeom[i]) { moved = true; break }
+        if (moved) {
+            lastGeom = g.copyOf()
+            BlurActivity.poke()
+        }
         if (width <= 0 || height <= 0 || g.size < 7 || g[5] <= 0.01f) return
         val rc = canvas as? RecordingCanvas ?: return
         if (!canvas.isHardwareAccelerated) return
