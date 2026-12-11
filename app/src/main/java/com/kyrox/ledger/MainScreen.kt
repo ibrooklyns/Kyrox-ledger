@@ -197,7 +197,14 @@ fun ContentLayer(vm: MainViewModel) {
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val blurRadius by animateDpAsState(
-        if (sheets.any { it !is Sheet.Time } || OpenDialogs.count > 0 || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null) 18.dp else 0.dp, pTween(260), label = "blur"
+        when {
+            sheets.any { it !is Sheet.Time } || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null -> 18.dp
+            // Only a dialog is open: blur the page lightly. A heavy blur here gets blurred again by the
+            // dialog's own glass, which is what made dialogs look flat.
+            OpenDialogs.count > 0 -> 5.dp
+            else -> 0.dp
+        },
+        pTween(260), label = "blur"
     )
     val sheetBlur =
         if (!PowerSave.on && Build.VERSION.SDK_INT >= 31 && blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
