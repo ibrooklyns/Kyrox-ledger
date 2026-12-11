@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -2389,20 +2390,20 @@ fun SettingsScreen(
             title = "Local (Phone storage)",
             rows = listOf(
                 MenuListRow(
-                    "Back up",
-                    if (lastBackup > 0L) "Encrypted · last backup: ${fmtDateTimeFull(lastBackup)}"
-                    else "Encrypted with your password · saved to a file on this phone"
-                ) {
-                    showBackupMenu = false
-                    if (demoMode) vm.showToast("Not available in demo mode") else if (!backupBusy) partsDialog = "backup"
-                },
-                MenuListRow(
                     "What to back up",
                     (if (backupParts.all) "Accounts · History · Projects" else backupParts.names().joinToString(" · ")) +
                         " · used by every backup"
                 ) {
                     showBackupMenu = false
                     if (demoMode) vm.showToast("Not available in demo mode") else partsDialog = "settings"
+                },
+                MenuListRow(
+                    "Back up",
+                    if (lastBackup > 0L) "Encrypted · last backup: ${fmtDateTimeFull(lastBackup)}"
+                    else "Encrypted with your password · saved to a file on this phone"
+                ) {
+                    showBackupMenu = false
+                    if (demoMode) vm.showToast("Not available in demo mode") else if (!backupBusy) { driveBackupFlow = false; askBackupPassword = true }
                 },
                 MenuListRow(
                     "Automatic backup",
@@ -2443,7 +2444,7 @@ fun SettingsScreen(
                 ) {
                     showDriveMenu = false
                     if (demoMode) vm.showToast("Not available in demo mode")
-                    else if (!backupBusy) { driveBackupFlow = true; partsDialog = "backup" }
+                    else if (!backupBusy) { driveBackupFlow = true; askBackupPassword = true }
                 },
                 MenuListRow("Restore", "The backup saved in your Drive · replaces what the backup holds") {
                     showDriveMenu = false
@@ -2603,14 +2604,22 @@ fun SettingsScreen(
             title = { Text("Automatic backup") },
             text = {
                 Column {
-                    Text("Choose how often Kyrox saves an encrypted backup to this phone.")
+                    Text("Choose how often $APP_DISPLAY_NAME saves an encrypted backup to this phone.")
+                    Spacer(Modifier.height(6.dp))
                     listOf(
                         AutoBackupScheduler.DAILY to "Daily",
                         AutoBackupScheduler.WEEKLY to "Weekly",
                         AutoBackupScheduler.MONTHLY to "Monthly",
                         AutoBackupScheduler.OFF to "When I tap Back up (Off)"
                     ).forEach { (value, label) ->
-                        TextButton(onClick = {
+                        Text(
+                            label,
+                            color = if (autoBackupFrequency == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
                             showAutoBackupOptions = false
                             if (value == AutoBackupScheduler.OFF) {
                                 autoBackupFrequency = value
@@ -2624,9 +2633,9 @@ fun SettingsScreen(
                                 pendingAutoBackupFrequency = value
                                 askAutoBackupPassword = true
                             }
-                        }) {
-                            Text(label, color = if (autoBackupFrequency == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                        }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 11.dp)
+                        )
                     }
                 }
             },

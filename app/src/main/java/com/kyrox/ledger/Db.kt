@@ -332,7 +332,6 @@ private fun Cursor.toAccount() = Account(
     plan = Plan.fromDb(str("plan")),
     budget = getColumnIndexOrThrow("budget").let { if (isNull(it)) null else getDouble(it) },
     billingDay = getColumnIndexOrThrow("billing_day").let { if (isNull(it)) null else getInt(it).takeIf { day -> day in 1..31 } },
-    bestFor = skillsFromCsv(getColumnIndex("best_for").let { if (it < 0) "" else getString(it) }),
     limited = getColumnIndex("limited").let { it >= 0 && getInt(it) == 1 },
     prevLimited = getColumnIndex("prev_limited").let { it >= 0 && getInt(it) == 1 },
     openRun = getColumnIndex("open_run").let { it >= 0 && getInt(it) == 1 },
@@ -366,7 +365,6 @@ private fun Account.toValues(): ContentValues = ContentValues().apply {
     put("plan", plan.name)
     if (budget == null) putNull("budget") else put("budget", budget)
     if (billingDay == null) putNull("billing_day") else put("billing_day", billingDay)
-    put("best_for", skillsToCsv(bestFor))
     put("current_checkin_id", currentCheckInId)
     put("prev_current_checkin_id", prevCurrentCheckInId)
     put("limited", if (limited) 1 else 0)
@@ -1017,10 +1015,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
     /** Rewrites one check-in's task text (a title edited after the check-in). */
     fun retitleHistory(id: Long, task: String) {
         helper.writableDatabase.update("history", ContentValues().apply { put("task", task) }, "id=?", arrayOf(id.toString()))
-    }
-
-    fun setAccountBestFor(accountId: Long, skills: Set<Skill>) {
-        helper.writableDatabase.update("accounts", ContentValues().apply { put("best_for", skillsToCsv(skills)) }, "id = ?", arrayOf(accountId.toString()))
     }
 
     /**

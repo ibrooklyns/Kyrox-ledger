@@ -273,7 +273,6 @@ data class Account(
     val budget: Double? = null,
     /** Billing day for paid subscriptions; null means no renewal tracking. */
     val billingDay: Int? = null,
-    val bestFor: Set<Skill> = emptySet(),
     /**
      * The limit was hit (marked by hand, or by "move on"). With a timer still ahead the account is
      * COOLING; without this flag a timer ahead is a RUNNING window that can still be used.
@@ -387,23 +386,6 @@ const val STATE_LAST_EXPANDED = "last_expanded_account"
 
 /** Persisted UI state: the account card that was expanded last (null = none). */
 data class ExpandedState(val accountId: Long? = null)
-
-enum class Skill(val label: String) {
-    CODE("Code"), WRITE("Write"), RESEARCH("Research"), MEDIA("Media"), ANALYSIS("Analysis");
-
-    companion object {
-        fun fromDb(value: String?): Skill? =
-            entries.firstOrNull { it.name.equals(value?.trim(), ignoreCase = true) }
-    }
-}
-
-fun skillsFromCsv(value: String?): Set<Skill> = value.orEmpty()
-    .split(',')
-    .mapNotNull { Skill.fromDb(it) }
-    .toSet()
-
-fun skillsToCsv(skills: Set<Skill>): String =
-    Skill.entries.filter { it in skills }.joinToString(",") { it.name }
 
 data class HistoryEntry(
     val id: Long,
