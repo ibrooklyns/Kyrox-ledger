@@ -2,9 +2,6 @@ package com.kyrox.ledger
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RecordingCanvas
@@ -51,14 +48,6 @@ object BlurSource {
 }
 
 private const val BLUR_RADIUS = 25f
-
-// Dialog / menu glass only (allCorners panels): the backdrop is saturated after the blur, the tint is
-// a little thinner so the page shows through, and a soft top light plus a specular rim give it depth.
-private const val GLASS_SATURATION = 1.6f
-private const val GLASS_TINT_KEEP = 0.8f
-
-private fun scaleAlpha(c: Int, f: Float): Int =
-    ((((c ushr 24) * f).toInt().coerceIn(0, 255)) shl 24) or (c and 0x00FFFFFF)
 
 class BlurPanelView(context: Context) : View(context) {
 
@@ -117,17 +106,7 @@ class BlurPanelView(context: Context) : View(context) {
         var n = node
         if (n == null) {
             n = RenderNode("blurpanel")
-            val blur = RenderEffect.createBlurEffect(BLUR_RADIUS, BLUR_RADIUS, Shader.TileMode.CLAMP)
-            n.setRenderEffect(
-                if (allCorners && !pill) {
-                    // Blur first, then boost the colour, like a frosted glass over a bright wallpaper.
-                    val sat = ColorMatrix().apply { setSaturation(GLASS_SATURATION) }
-                    RenderEffect.createChainEffect(
-                        RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(sat)),
-                        blur
-                    )
-                } else blur
-            )
+            n.setRenderEffect(RenderEffect.createBlurEffect(BLUR_RADIUS, BLUR_RADIUS, Shader.TileMode.CLAMP))
             node = n
         }
         n.setPosition(0, 0, w, h)
@@ -156,27 +135,13 @@ class BlurPanelView(context: Context) : View(context) {
         val bottom = if (pill || allCorners) h else h + r
         val density = resources.displayMetrics.density
 
-        val glass = allCorners && !pill
         canvas.save()
         canvas.clipRect(0f, 0f, w, h)
         paint.style = Paint.Style.FILL
         // Without a blur underneath, make the tint nearly opaque so text stays readable.
-        paint.color = when {
-            !blurred -> (tint and 0x00FFFFFF) or (0xEB shl 24)
-            glass -> scaleAlpha(tint, GLASS_TINT_KEEP)
-            else -> tint
-        }
+        paint.color = if (blurred) tint else (tint and 0x00FFFFFF) or (0xEB shl 24)
         rect.set(0f, 0f, w, bottom)
         canvas.drawRoundRect(rect, r, r, paint)
-        if (glass && blurred) {
-            // Soft light falling from the top edge.
-            paint.shader = LinearGradient(
-                0f, 0f, 0f, bottom * 0.55f,
-                0x26FFFFFF.toInt(), 0x00FFFFFF.toInt(), Shader.TileMode.CLAMP
-            )
-            canvas.drawRoundRect(rect, r, r, paint)
-            paint.shader = null
-        }
 
         paint.style = Paint.Style.STROKE
         // 0.5dp hairline (HairlineWidth in Theme.kt), inset by half its width so it stays inside the panel.
@@ -185,20 +150,6 @@ class BlurPanelView(context: Context) : View(context) {
         paint.color = stroke
         rect.set(hair / 2f, hair / 2f, w - hair / 2f, bottom - hair / 2f)
         canvas.drawRoundRect(rect, r, r, paint)
-        if (glass && blurred && stroke != 0) {
-            // Specular rim: bright at the top-left and bottom-right corners, fading along the sides.
-            val rimW = density * 1.2f
-            paint.strokeWidth = rimW
-            paint.shader = LinearGradient(
-                0f, 0f, w, bottom,
-                intArrayOf(0xA6FFFFFF.toInt(), 0x1FFFFFFF, 0x00FFFFFF, 0x66FFFFFF.toInt()),
-                floatArrayOf(0f, 0.3f, 0.7f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            rect.set(rimW / 2f, rimW / 2f, w - rimW / 2f, bottom - rimW / 2f)
-            canvas.drawRoundRect(rect, r, r, paint)
-            paint.shader = null
-        }
         canvas.restore()
     }
 }

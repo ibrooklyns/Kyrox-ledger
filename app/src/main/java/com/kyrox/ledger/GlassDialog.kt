@@ -20,11 +20,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
+import android.os.Build
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -73,6 +78,31 @@ fun GlassDialogShell(
     ) {
         Box(Modifier.padding(horizontal = DialogScreenMargin).then(cardModifier).clip(shape)) {
             BlurPanel(Modifier.matchParentSize(), topCorner = DialogCorner, tinted = true, allCorners = true)
+            // Same refraction lens as the nav bar's pill (dark themes, Android 13+, not in Power save): the page
+            // behind the card is bent at the rim and lightly blurred, so the card reads as thick glass.
+            // Everywhere else the card is exactly the blurred panel above.
+            val pal = LocalPalette.current
+            if (pal.dark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !PowerSave.on) {
+                val cornerPx = with(LocalDensity.current) { DialogCorner.toPx() }
+                val lensTint = pal.navPanel.copy(alpha = pal.navPanel.alpha * 0.8f).toArgb()
+                val buf = remember { FloatArray(7) }
+                AndroidView(
+                    factory = { ctx -> GlassLensView(ctx) },
+                    modifier = Modifier.matchParentSize(),
+                    update = { v ->
+                        v.tint = lensTint
+                        // The whole card is the lens: left, top, width, height, radius, alpha, bulge.
+                        v.geom = {
+                            buf[0] = 0f; buf[1] = 0f
+                            buf[2] = v.width.toFloat(); buf[3] = v.height.toFloat()
+                            buf[4] = cornerPx; buf[5] = 1f; buf[6] = 0.2f
+                            buf
+                        }
+                    }
+                )
+                // The lens covers the panel's own hairline, so frame the card again.
+                Box(Modifier.matchParentSize().hairlineBorder(shape))
+            }
             Column(
                 Modifier.then(
                     if (width != null) Modifier.width(width)
