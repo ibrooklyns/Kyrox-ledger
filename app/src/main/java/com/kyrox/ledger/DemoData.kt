@@ -178,7 +178,8 @@ object DemoData {
                     id = 0L, name = name, email = "$emailName@example.com", group = group,
                     note = note, active = true, notifyOn = false, provider = provider,
                     model = model, plan = plan, budget = budget, photo = "",
-                    billingDay = if (plan == Plan.PAID) random.nextInt(1, 29) else null
+                    billingDay = if (plan == Plan.PAID) random.nextInt(1, 29) else null,
+                    bestFor = if (random.nextInt(100) < 55) Skill.entries.shuffled(random).take(random.nextInt(1, 4)).toSet() else emptySet()
                 )
             )
             if (accountId <= 0L) return@repeat

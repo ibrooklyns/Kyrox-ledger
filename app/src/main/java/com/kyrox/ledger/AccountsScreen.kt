@@ -1951,6 +1951,13 @@ internal fun AccountCard(
                                 }
                             }
                         }
+                        if (a.bestFor.isNotEmpty()) {
+                            Text(
+                                "Best for · " + Skill.values().filter { it in a.bestFor }.joinToString(" · ") { it.label },
+                                color = p.faint, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
                     }
                     if (st.main != null && runningStyle) {
                         Column(

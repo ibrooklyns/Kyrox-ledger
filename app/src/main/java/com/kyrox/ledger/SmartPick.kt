@@ -8,7 +8,7 @@ import kotlin.math.pow
 /**
  * The Up next picker. It stands alone: it never reads list order, sort, filter or reorder.
  *
- *   Score = Idle x Fav x SwipePenalty x Variety
+ *   Score = Idle x Fav x SwipePenalty x Variety x Match x Match
  *
  * - Idle: how cold the account is, relative to its own usage window (log curve, capped).
  * - Fav: how much the person favours it, from their own choices (recent choices count more).
@@ -52,6 +52,8 @@ internal object PickTuning {
     const val SWIPE_MAX_CUT = 0.6
     const val VARIETY_STEP = 0.08
     const val VARIETY_MAX_TURNS = 5
+    const val MATCH_BOOST = 1.25
+    const val MATCH_MISMATCH = 0.85
     /** A swipe run ends at the next check-in, or after this long. */
     const val SESSION_MS = 6 * HOUR_MS
     /** Most recent events the picker looks at. */
@@ -66,11 +68,19 @@ internal object PickTuning {
     const val W_LEGACY = 0.0
 }
 
+internal fun matchFactor(account: Account, needs: Skill?): Double = when {
+    needs == null || account.bestFor.isEmpty() -> 1.0
+    needs in account.bestFor -> PickTuning.MATCH_BOOST
+    else -> PickTuning.MATCH_MISMATCH
+}
+
 private class Scored(
     val account: Account,
     val score: Double,
     val favRatio: Double,
     val variety: Double,
+    val match: Double,
+    val matchedSkill: Skill?,
     val picks: Int
 )
 
@@ -96,12 +106,13 @@ internal fun idleText(ms: Long): String {
 
 private fun reasonFor(s: Scored, now: Long): String {
     val a = s.account
-    if (a.lastCheckIn <= 0L) return "Never used"
+    if (a.lastCheckIn <= 0L) return "Never used" + if (s.match > 1.0 && s.matchedSkill != null) " · Good for ${s.matchedSkill.label}" else ""
     val idle = idleText(now - a.lastCheckIn)
+    val matchReason = if (s.match > 1.0 && s.matchedSkill != null) " · Good for ${s.matchedSkill.label}" else ""
     return when {
-        s.favRatio >= 0.7 && s.picks >= 3 -> "Your go-to, idle $idle"
-        s.variety >= 1.24 && s.favRatio < 0.4 -> "Due a turn, idle $idle"
-        else -> "Idle $idle"
+        s.favRatio >= 0.7 && s.picks >= 3 -> "Your go-to, idle $idle$matchReason"
+        s.variety >= 1.24 && s.favRatio < 0.4 -> "Due a turn, idle $idle$matchReason"
+        else -> "Idle $idle$matchReason"
     }
 }
 
@@ -132,7 +143,8 @@ fun pickNext(
     accounts: List<Account>,
     now: Long,
     events: List<PickEvent> = emptyList(),
-    windowMinutesFor: (Account) -> Int = { DEFAULT_WINDOW_MINUTES }
+    windowMinutesFor: (Account) -> Int = { DEFAULT_WINDOW_MINUTES },
+    needs: Skill? = null
 ): Pick? {
     val ready = accounts.filter { it.isReady(now) }
     if (ready.isEmpty()) return null
@@ -182,7 +194,9 @@ fun pickNext(
         val turnsMissed = min(PickTuning.VARIETY_MAX_TURNS, picks.count { it.ts > lastOwn })
         val variety = 1.0 + PickTuning.VARIETY_STEP * turnsMissed
 
-        Scored(a, idle * fav * penalty * variety, favRatio, variety, picksBy[a.id]?.size ?: 0)
+        val match = matchFactor(a, needs)
+        Scored(a, idle * fav * penalty * variety * match, favRatio, variety, match,
+            needs?.takeIf { it in a.bestFor }, picksBy[a.id]?.size ?: 0)
     }
 
     val best = if (fresh.isNotEmpty()) {
@@ -208,12 +222,13 @@ fun rankNext(
     accounts: List<Account>,
     now: Long,
     events: List<PickEvent> = emptyList(),
-    windowMinutesFor: (Account) -> Int = { DEFAULT_WINDOW_MINUTES }
+    windowMinutesFor: (Account) -> Int = { DEFAULT_WINDOW_MINUTES },
+    needs: Skill? = null
 ): List<Account> {
     val out = ArrayList<Account>()
     var rest = accounts.filter { it.isReady(now) }
     while (rest.isNotEmpty()) {
-        val best = pickNext(rest, now, events, windowMinutesFor)?.account ?: break
+        val best = pickNext(rest, now, events, windowMinutesFor, needs)?.account ?: break
         out += best
         rest = rest.filter { it.id != best.id }
     }

@@ -534,7 +534,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addAccount(
         name: String, email: String, group: String, provider: Provider, photo: Uri?,
-        model: String = "", animal: String? = null, quietAlerts: Boolean = false
+        model: String = "", animal: String? = null, quietAlerts: Boolean = false,
+        bestFor: Set<Skill> = emptySet()
     ) = io {
         if (email.isNotBlank() && !isEmailShape(email.trim())) { _toast.value = "Check the email address"; return@io }
         val wasEmpty = repo.accounts().isEmpty()
@@ -546,7 +547,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.insert(
                 Account(
                     0L, cleanName(name), email.trim(), cleanName(group),
-                    provider = provider, model = model.trim(), quietAlerts = quietAlerts
+                    provider = provider, model = model.trim(), quietAlerts = quietAlerts, bestFor = bestFor
                 )
             )
         } catch (e: Exception) {
@@ -573,7 +574,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun editAccount(
         id: Long, name: String, email: String, group: String,
         provider: Provider, photo: Uri?, removePhoto: Boolean,
-        model: String = "", animal: String? = null, quietAlerts: Boolean? = null
+        model: String = "", animal: String? = null, quietAlerts: Boolean? = null,
+        bestFor: Set<Skill>? = null
     ) = io {
         if (email.isNotBlank() && !isEmailShape(email.trim())) { _toast.value = "Check the email address"; return@io }
         duplicateEmailAccount(repo.accounts(), email, provider, id)?.let { _toast.value = "An account with this email already exists on ${provider.label} (${it.name})"; return@io }
@@ -598,7 +600,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val edited = a.copy(
             name = cleanName(name), email = email.trim(), group = cleanName(group),
             provider = provider, photo = path,
-            model = model.trim(), quietAlerts = quietAlerts ?: a.quietAlerts
+            model = model.trim(), quietAlerts = quietAlerts ?: a.quietAlerts,
+            bestFor = bestFor ?: a.bestFor
         )
         // A run with no timer belongs to a service without a window. If the new service has one, that run
         // would count up forever with no reset time, so it ends here and the account is Ready again.
@@ -1111,6 +1114,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- history --------------------------------------------------------------------------
+
+    fun setAccountBestFor(accountId: Long, skills: Set<Skill>) = io {
+        repo.setAccountBestFor(accountId, skills)
+        refreshAccounts()
+    }
 
     // ---- Prompt Board -----------------------------------------------------------------------
 
