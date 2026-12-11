@@ -196,9 +196,13 @@ fun ContentLayer(vm: MainViewModel) {
     BackHandler(enabled = reorder && sheets.isEmpty()) { vm.setReorder(false) }
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // The page behind dialogs, cards and sheets is NOT blurred any more (like iOS): it stays sharp under a light
-    // dim, and only the glass itself blurs what is behind it (see BlurPanel).
-    val sheetBlur = Modifier
+    // The page behind dialogs, cards and sheets gets only a VERY slight blur (PageBlur in Blur.kt), so it stays
+    // readable like iOS; the glass itself does the real blurring (see BlurPanel).
+    val blurRadius by animateDpAsState(
+        if (sheets.any { it !is Sheet.Time } || OpenSheets.count > 0 || OpenDialogs.count > 0 || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null) PageBlur else 0.dp, pTween(260), label = "blur"
+    )
+    val sheetBlur =
+        if (!PowerSave.on && Build.VERSION.SDK_INT >= 31 && blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
     Box(
         Modifier
             .fillMaxSize()

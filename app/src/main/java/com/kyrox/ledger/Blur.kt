@@ -51,6 +51,9 @@ object BlurSource {
 
 private const val BLUR_RADIUS = 25f
 
+/** How much the page behind dialogs, cards and sheets is blurred: very slight. Raise for a stronger effect. */
+val PageBlur = 3.dp
+
 /** Colour boost applied to the blurred backdrop (Apple's material saturates what it blurs, so it stays vivid). */
 const val GlassSaturation = 1.7f
 
