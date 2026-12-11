@@ -27,6 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -117,6 +123,24 @@ fun GlassDialogShell(
                 // The lens covers the panel's own hairline, so frame the card again.
                 Box(Modifier.matchParentSize().hairlineBorder(shape))
             }
+            // Top-lit glass rim (same as the nav bar): bright along the top edge, faint down the sides.
+            val darkRim = LocalPalette.current.dark
+            Box(
+                Modifier.matchParentSize().drawBehind {
+                    val sw = 0.75.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (darkRim) 0.30f else 0.70f),
+                            0.5f to Color.White.copy(alpha = 0.04f),
+                            1f to Color.White.copy(alpha = if (darkRim) 0.12f else 0.30f)
+                        ),
+                        topLeft = Offset(sw / 2f, sw / 2f),
+                        size = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw),
+                        cornerRadius = CornerRadius(DialogCorner.toPx() - sw / 2f),
+                        style = Stroke(width = sw)
+                    )
+                }
+            )
             Column(
                 Modifier.then(
                     if (width != null) Modifier.width(width)

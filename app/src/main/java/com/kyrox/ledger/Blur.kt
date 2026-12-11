@@ -6,6 +6,8 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RecordingCanvas
 import android.graphics.RectF
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -49,12 +51,15 @@ object BlurSource {
 
 private const val BLUR_RADIUS = 25f
 
+/** Colour boost applied to the blurred backdrop (Apple's material saturates what it blurs, so it stays vivid). */
+const val GlassSaturation = 1.7f
+
 /**
  * ONE dim for everything that floats over the page: dialogs, floating cards and bottom sheets. Before, dialogs
  * took the system window dim (a different, darker value) and sheets a 0.30 scrim, so the same page looked
  * lighter or darker behind each kind of card.
  */
-const val GlassScrim = 0.30f
+const val GlassScrim = 0.22f
 
 /**
  * Large glass surfaces (dialogs, floating cards, popup menus, sheets) keep at least this share of their tint
@@ -62,7 +67,7 @@ const val GlassScrim = 0.30f
  * card take the colour of whatever sat behind it (a blue Running pill = a navy card, a white avatar = a light
  * smear). The slider still works; it just moves within the upper part of the range. The nav bar is not affected.
  */
-const val GlassCardBase = 0.4f
+const val GlassCardBase = 0.15f
 
 /** Raises the alpha of a glass tint to [GlassCardBase] + (1 - [GlassCardBase]) * alpha. */
 fun Color.cardSolid(): Color = copy(alpha = GlassCardBase + (1f - GlassCardBase) * alpha)
@@ -124,7 +129,16 @@ class BlurPanelView(context: Context) : View(context) {
         var n = node
         if (n == null) {
             n = RenderNode("blurpanel")
-            n.setRenderEffect(RenderEffect.createBlurEffect(BLUR_RADIUS, BLUR_RADIUS, Shader.TileMode.CLAMP))
+            val sat = RenderEffect.createColorFilterEffect(
+                ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(GlassSaturation) })
+            )
+            // Inner effect runs first: blur, then boost the saturation of the blurred result.
+            n.setRenderEffect(
+                RenderEffect.createChainEffect(
+                    sat,
+                    RenderEffect.createBlurEffect(BLUR_RADIUS, BLUR_RADIUS, Shader.TileMode.CLAMP)
+                )
+            )
             node = n
         }
         n.setPosition(0, 0, w, h)

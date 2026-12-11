@@ -624,7 +624,7 @@ fun TintButton(
             .pressShrink(source)
             .height(height)
             .clip(ButtonShape)
-            .background(if (color != null) color.copy(alpha = 0.12f) else p.insetSurface)
+            .background(if (color != null) color.copy(alpha = 0.12f) else if (p.dark) Color.White.copy(alpha = 0.13f) else p.insetSurface)
             .background(
                 Brush.verticalGradient(
                     listOf(

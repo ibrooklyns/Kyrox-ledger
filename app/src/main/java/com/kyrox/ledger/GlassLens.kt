@@ -82,6 +82,9 @@ half4 main(float2 p) {
     half4 cb = content.eval(clamp(sp - ca, lo, hi));
 
     float3 col = float3(cr.r, cg.g, cb.b);
+    // Same colour boost as the blurred panel (GlassSaturation in Blur.kt).
+    float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
+    col = clamp(mix(float3(lum), col, 1.7), 0.0, 1.0);
     col = mix(col, tint.rgb, tint.a);
     col += rim * 0.05;
 
