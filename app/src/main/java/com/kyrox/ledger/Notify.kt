@@ -25,11 +25,10 @@ import java.time.LocalDate
 
 const val EXTRA_ID = "account_id"
 const val EXTRA_OPEN = "open_account_id"
-const val EXTRA_BOOKING_ID = "booking_id"
 const val EXTRA_OPEN_LEDGER = "open_ledger"
 
 private const val PI_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-// ONE group for every notification the app posts (ready, dormant, renewal, booking, automation), so the system
+// ONE group for every notification the app posts (ready, dormant, renewal, automation), so the system
 // shows them together under a single bundle like any other app instead of as separate entries.
 private const val READY_GROUP = "kyrox_ledger_all"
 private const val READY_SUMMARY_ID = 999
@@ -118,8 +117,7 @@ object NotificationHelper {
             setSound(null, null); enableVibration(false); enableLights(false)
         }
         nm.createNotificationChannel(renewal)
-        val booking = NotificationChannel("booking_reminders", "Runway booking reminders", NotificationManager.IMPORTANCE_HIGH)
-        nm.createNotificationChannel(booking)
+        nm.deleteNotificationChannel("booking_reminders")
         nm.deleteNotificationChannel("start_nudge")
     }
 
@@ -190,12 +188,10 @@ object NotificationHelper {
         context: Context, a: Account, channel: String, open: PendingIntent, checkIn: PendingIntent?
     ): NotificationCompat.Builder {
         val taskTitle = a.displayTitle.trim()
-        val optedThread = if (taskTitle.isNotBlank()) LedgerRepository.get(context).threadsAll()
-            .firstOrNull { it.title.equals(taskTitle, ignoreCase = true) && Prefs(context).threadReminderEnabled(it.id) } else null
         val email = a.email.trim().ifBlank { "No email" }
         val headline = "${a.name} is ready"
         val lastShort = if (taskTitle.isNotBlank()) "Last: $taskTitle" else "No task yet"
-        val lastFull = if (taskTitle.isNotBlank()) "Last task: $taskTitle" + (if (optedThread != null) " (thread reminder on)" else "") else "No task yet"
+        val lastFull = if (taskTitle.isNotBlank()) "Last task: $taskTitle" else "No task yet"
         val note = "Cooldown finished. This account is ready to use."
 
         val collapsed = RemoteViews(context.packageName, R.layout.notification_ready_collapsed).apply {
@@ -375,39 +371,6 @@ object NotificationHelper {
     }
 
     @SuppressLint("MissingPermission")
-    fun showBooking(context: Context, booking: SlotBooking, account: Account, thread: WorkThread) {
-        if (LedgerRepository.isDemoActive() || !account.notifyOn || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        ensureChannel(context)
-        val requestCode = 400_000 + booking.id.toInt()
-        val open = PendingIntent.getActivity(
-            context, requestCode,
-            Intent(context, MainActivity::class.java).putExtra(EXTRA_OPEN_LEDGER, true)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PI_FLAGS
-        )
-        val title = "Slot open: continue ${thread.title} on ${account.name}"
-        val channel = if (account.quietAlerts) QUIET_CHANNEL_ID else "booking_reminders"
-        val notification = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_stat_kyrox)
-            .setColor(PRISM_ACCENT)
-            .setContentTitle(title)
-            .setContentText("Your booked Runway slot is ready.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(title))
-            .setPriority(if (account.quietAlerts) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .inAppGroup()
-            .build()
-        NotificationManagerCompat.from(context).notify(requestCode, notification)
-        refreshGroupSummary(context)
-    }
-
-    fun cancelBooking(context: Context, bookingId: Long) {
-        cancelAndRefresh(context, 400_000 + bookingId.toInt())
-    }
-
-    @SuppressLint("MissingPermission")
     fun showRenewal(context: Context, account: Account, days: Long) {
         if (LedgerRepository.isDemoActive() || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         ensureChannel(context)
@@ -568,7 +531,6 @@ class CheckInReceiver : BroadcastReceiver() {
                 }
                 if (updated != null) {
                     ReminderScheduler.sync(context, updated)
-                    BookingScheduler.syncAll(context)
                 }
                 NotificationManagerCompat.from(context).cancel(NotificationHelper.notifId(id))
                 NotificationHelper.refreshGroupSummary(context)
@@ -579,108 +541,6 @@ class CheckInReceiver : BroadcastReceiver() {
     }
 }
 
-
-/** Inexact one-shot reminders for booked Runway slots; no new exact-alarm permission is required. */
-object BookingScheduler {
-    private fun pending(context: Context, bookingId: Long): PendingIntent = PendingIntent.getBroadcast(
-        context, 400_000 + bookingId.toInt(),
-        Intent(context, BookingReceiver::class.java).putExtra(EXTRA_BOOKING_ID, bookingId), PI_FLAGS
-    )
-
-    private fun cancelAlarm(context: Context, bookingId: Long) {
-        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pending(context, bookingId))
-    }
-
-    fun cancel(context: Context, bookingId: Long) {
-        cancelAlarm(context, bookingId)
-        NotificationHelper.cancelBooking(context, bookingId)
-    }
-
-    fun cancelForThread(context: Context, threadId: Long) {
-        LedgerRepository.active(context).bookingsAll().filter { it.threadId == threadId }.forEach { cancel(context, it.id) }
-    }
-
-    fun cancelForAccount(context: Context, accountId: Long) {
-        LedgerRepository.active(context).bookingsAll().filter { it.accountId == accountId }.forEach { cancel(context, it.id) }
-    }
-
-    fun sync(context: Context, booking: SlotBooking) {
-        cancelAlarm(context, booking.id)
-        if (LedgerRepository.isDemoActive() || booking.done) {
-            NotificationHelper.cancelBooking(context, booking.id)
-            return
-        }
-        val repo = LedgerRepository.active(context)
-        val account = repo.getAccount(booking.accountId)
-        val thread = repo.threadsAll().firstOrNull { it.id == booking.threadId }
-        if (account == null || thread == null || !account.active || !account.notifyOn || thread.status == ThreadStatus.DONE) {
-            NotificationHelper.cancelBooking(context, booking.id)
-            return
-        }
-        val prefs = Prefs(context)
-        val now = System.currentTimeMillis()
-        val trigger = if (prefs.quietEnabled) alertTime(
-            booking.slotAt, prefs.quietStartMinutes, prefs.quietEndMinutes, ZoneId.systemDefault()
-        ) else booking.slotAt
-        if (trigger <= now) {
-            if (prefs.quietEnabled && trigger > booking.slotAt) {
-                // A quiet-hours deferral is still in the future.
-                val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending(context, booking.id))
-            } else if (booking.slotAt >= now - 60_000L && account.isReady(now)) {
-                // Only announce a slot while the account really is ready (it may have been used or limited since).
-                NotificationHelper.showBooking(context, booking, account, thread)
-            }
-            return
-        }
-        val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending(context, booking.id))
-    }
-
-    fun syncAll(context: Context) {
-        if (LedgerRepository.isDemoActive()) return
-        LedgerRepository.active(context).bookingsAll().forEach { sync(context, it) }
-    }
-}
-
-class BookingReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val id = intent.getLongExtra(EXTRA_BOOKING_ID, -1L)
-        if (id <= 0L || LedgerRepository.isDemoActive()) return
-        val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val repo = LedgerRepository.active(context)
-                val booking = repo.bookingsAll().firstOrNull { it.id == id } ?: return@launch
-                if (booking.done) return@launch
-                val account = repo.getAccount(booking.accountId) ?: return@launch
-                val thread = repo.threadsAll().firstOrNull { it.id == booking.threadId } ?: return@launch
-                if (!account.active || !account.notifyOn || thread.status == ThreadStatus.DONE) {
-                    BookingScheduler.cancel(context, id)
-                    return@launch
-                }
-                val prefs = Prefs(context)
-                val now = System.currentTimeMillis()
-                val deferred = if (prefs.quietEnabled) alertTime(
-                    booking.slotAt, prefs.quietStartMinutes, prefs.quietEndMinutes, ZoneId.systemDefault()
-                ) else booking.slotAt
-                if (deferred > now) {
-                    val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                    alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deferred, PendingIntent.getBroadcast(
-                        context, 400_000 + booking.id.toInt(),
-                        Intent(context, BookingReceiver::class.java).putExtra(EXTRA_BOOKING_ID, booking.id), PI_FLAGS
-                    ))
-                } else if (account.isReady(now)) {
-                    // The slot was booked for this account's reset. If it was checked in early, restarted or
-                    // limited since, the account is not ready and the alert would be wrong, so none is shown.
-                    NotificationHelper.showBooking(context, booking, account, thread)
-                }
-            } finally {
-                pendingResult.finish()
-            }
-        }
-    }
-}
 
 /** Inexact renewal reminders for paid accounts; lead time is configurable and alarms are never exact. */
 object RenewalScheduler {
@@ -790,7 +650,6 @@ class BootReceiver : BroadcastReceiver() {
                     prefs.readyAlerted = prefs.readyAlerted.filterKeys { it in ids }
                 }
                 DormantScheduler.sync(context)
-                BookingScheduler.syncAll(context)
                 AutoBackupScheduler.scheduleNext(context)
             } finally {
                 pending.finish()
@@ -924,7 +783,6 @@ class AutomationReceiver : BroadcastReceiver() {
                     return@launch
                 }
                 ReminderScheduler.sync(context, updated)
-                BookingScheduler.syncAll(context)
                 NotificationManagerCompat.from(context).cancel(NotificationHelper.notifId(updated.id))
                 AutomationFeedback.success(context, updated, if (action == ACTION_AUTOMATION_USE_NEXT) "Use Next" else "Specific-account check-in")
             } catch (_: Exception) {

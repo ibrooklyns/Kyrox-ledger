@@ -185,111 +185,13 @@ internal fun parseMainTab(name: String?): MainTab = when (name) {
 }
 
 
-/** Case-insensitive, whitespace-trimmed title matching; blank titles never match. */
-internal fun matchThreadTitle(title: String, threads: List<WorkThread>): WorkThread? {
-    val normalized = title.trim().replace(Regex("\\s+"), " ")
-    if (normalized.isBlank()) return null
-    return threads.firstOrNull { it.title.trim().replace(Regex("\\s+"), " ").equals(normalized, true) }
-}
-
-/** Priority score: higher priority and sooner due dates rank first; active work outranks plans. */
-internal fun threadRank(thread: WorkThread, now: Long): Long {
-    val statusScore = when (thread.status) {
-        ThreadStatus.ACTIVE -> 4L
-        ThreadStatus.WAITING -> 3L
-        ThreadStatus.PLANNED -> 2L
-        ThreadStatus.DONE -> 0L
-    }
-    val dueScore = thread.due?.let { (30L - ((it - now) / 86_400_000L).coerceIn(-30L, 30L)) } ?: 0L
-    return statusScore * 1000L + thread.priority.coerceIn(1, 3) * 100L + dueScore
-}
-
-internal fun deriveThreadStatus(accounts: List<Account>, linkedAccountIds: Set<Long>, now: Long, planned: Boolean = false): ThreadStatus {
-    if (planned) return ThreadStatus.PLANNED
-    if (linkedAccountIds.isEmpty()) return ThreadStatus.ACTIVE
-    val linked = accounts.filter { it.id in linkedAccountIds }
-    return if (linked.isNotEmpty() && linked.all { !it.isReady(now) }) ThreadStatus.WAITING
-    else ThreadStatus.ACTIVE
-}
-
-// ---- Smart thread ranking -----------------------------------------------------------------
-
-internal data class RankedThread(
-    val thread: WorkThread,
-    val importance: Int,
-    val idleDays: Int,
-    val score: Int,
-    val lastAccount: Account?,
-    val readyAccount: Account?,
-    val handoffAccount: Account?,
-    val nextAccount: Account?,
-    val nextReadyAt: Long?,
-    val feasibleNow: Boolean
-)
-
-/** Due-date component from the Ledger ranking specification. */
-internal fun dueBoost(due: Long?, now: Long): Int = when {
-    due == null -> 0
-    due - now < DAY_MS -> 40       // overdue or due within 24 hours
-    due - now < 3 * DAY_MS -> 20
-    else -> 10                      // three days or more away
-}
-
-internal fun threadIdleDays(thread: WorkThread, history: List<HistoryEntry>, now: Long): Int {
-    val last = history.asSequence().filter { it.threadId == thread.id }.maxOfOrNull { it.ts } ?: thread.updatedAt
-    return (idleDays(last, now) ?: 0).coerceAtMost(7)
-}
-
-/**
- * Deterministic Ledger ranking. Account feasibility is not part of score: preferred-provider ready
- * accounts are selected by last-account affinity, then the smart picker (SmartPick.kt).
- * Creation order (oldest first), then id, resolves equal scores.
- */
-internal fun rankThreads(
-    threads: List<WorkThread>, accounts: List<Account>, history: List<HistoryEntry>, now: Long,
-    events: List<PickEvent> = emptyList(),
-    windowMinutesFor: (Account) -> Int = { DEFAULT_WINDOW_MINUTES }
-): List<RankedThread> {
-    val ranked = threads.filter { it.status != ThreadStatus.DONE }.map { t ->
-        val idle = threadIdleDays(t, history, now)
-        val score = t.priority.coerceIn(1, 3) * 10 + dueBoost(t.due, now) + idle * 3
-        val threadHistory = history.filter { it.threadId == t.id }
-        val lastEntry = threadHistory.maxWithOrNull(compareBy<HistoryEntry> { it.ts }.thenBy { it.id })
-        val lastAccount = lastEntry?.let { e -> accounts.firstOrNull { it.id == e.accountId } }
-        val eligible = accounts.filter { it.active && (t.preferredProvider == null || it.provider == t.preferredProvider) }
-        val ready = eligible.filter { it.isReady(now) }
-        val favored = lastAccount?.takeIf {
-            it in ready && (t.needs == null || it.bestFor.isEmpty() || t.needs in it.bestFor)
-        }
-        val picked = favored ?: pickNext(eligible, now, events, windowMinutesFor, t.needs)?.account
-        val otherReady = accounts.filter { it.active && it.isReady(now) && it.id != lastAccount?.id }
-        val handoffAccount = pickNext(otherReady, now, events, windowMinutesFor, t.needs)?.account
-        val nextAccount = if (picked != null) picked else eligible.filter { it.resetAt > now }.minWithOrNull(compareBy<Account> { it.resetAt }.thenBy { it.lastCheckIn }.thenBy { it.position }.thenBy { it.id })
-        val nextAt = if (picked != null) now else nextAccount?.resetAt
-        RankedThread(t, score, idle, score, lastAccount, picked, handoffAccount, nextAccount, nextAt, picked != null)
-    }.sortedWith(compareByDescending<RankedThread> { it.score }.thenBy { it.thread.createdAt }.thenBy { it.thread.id })
-    return ranked
-}
-
-/** Highest-ranked runnable thread; if blocked, the earliest unblock among the top three. */
-internal fun pinnedThread(ranked: List<RankedThread>): RankedThread? =
-    ranked.firstOrNull { it.feasibleNow } ?: ranked.take(3).filter { it.nextReadyAt != null }
-        .minWithOrNull(compareBy<RankedThread> { it.nextReadyAt }.thenBy { it.thread.createdAt }.thenBy { it.thread.id })
-
 /** A real check-in (or a legacy row without a kind). Continue / handoff choices are not check-ins and are not counted as such. */
 internal val HistoryEntry.isCheckIn: Boolean get() = kind == null || kind == "CHECK_IN"
-
-internal fun priorityLabel(priority: Int): String = when (priority) {
-    1 -> "Low"
-    3 -> "High"
-    else -> "Normal"
-}
 
 /** Text of a log row: the task, or a plain description for rows that record a Ledger choice. */
 internal fun ledgerEntryText(e: HistoryEntry): String = when (e.kind) {
     "THREAD_CONTINUE" -> if (e.task.isBlank()) "Continued" else "Continued: ${e.task}"
     "THREAD_HANDOFF" -> if (e.task.isBlank()) "Handoff chosen" else "Handoff chosen: ${e.task}"
-    "THREAD_RELAY" -> "Relay prompt copied"
     else -> if (e.task.isBlank()) "Checked in" else e.task
 }
 
@@ -316,7 +218,6 @@ internal data class ViaTag(val label: String, val tone: ViaTone)
 
 /** The Log tag for a row, or null when the way it was checked in is unknown (older rows) or does not apply. */
 internal fun HistoryEntry.viaTag(): ViaTag? {
-    if (kind == "THREAD_RELAY") return ViaTag("Relayed", ViaTone.NEXT)
     if (!isCheckIn) return null
     HistoryVia.swipesOf(via)?.let { n ->
         return ViaTag("Up next \u00B7 after $n ${if (n == 1) "swipe" else "swipes"}", ViaTone.NEXT)
@@ -330,13 +231,6 @@ internal fun HistoryEntry.viaTag(): ViaTag? {
         HistoryVia.AUTOMATION -> ViaTag("Automation", ViaTone.NEUTRAL)
         else -> null
     }
-}
-
-/** Small tag on a plan card; blank for plans from before the origin was tracked. */
-internal fun threadSourceLabel(source: String): String = when (source) {
-    ThreadSource.CHECK_IN -> "from check-in"
-    ThreadSource.MANUAL -> "made by you"
-    else -> ""
 }
 
 // ---- Day grouping of the Log (moved here from the removed Stats screen) ----

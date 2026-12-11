@@ -58,12 +58,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _history = MutableStateFlow<List<HistoryEntry>>(emptyList())
     val history: StateFlow<List<HistoryEntry>> = _history
-    private val _threads = MutableStateFlow<List<WorkThread>>(emptyList())
-    val threads: StateFlow<List<WorkThread>> = _threads
-    private val _checkpoints = MutableStateFlow<List<Checkpoint>>(emptyList())
-    val checkpoints: StateFlow<List<Checkpoint>> = _checkpoints
-    private val _bookings = MutableStateFlow<List<SlotBooking>>(emptyList())
-    val bookings: StateFlow<List<SlotBooking>> = _bookings
     private val _prompts = MutableStateFlow<List<PromptCard>>(emptyList())
     val prompts: StateFlow<List<PromptCard>> = _prompts
     // One-shot UI event: only a newly created prompt triggers the board's scroll/highlight.
@@ -337,9 +331,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshHistory() {
         _history.value = repo.historyAll()
-        _threads.value = repo.threadsAll()
-        _checkpoints.value = repo.checkpointsAll()
-        _bookings.value = repo.bookingsAll()
         _pickEvents.value = repo.pickEvents()
         _ratings.value = repo.ratingsAll()
     }
@@ -355,9 +346,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             _accounts.value = list
             _history.value = activeRepo.historyAll()
-            _threads.value = activeRepo.threadsAll()
-            _checkpoints.value = activeRepo.checkpointsAll()
-            _bookings.value = activeRepo.bookingsAll()
             _prompts.value = promptsFromJson(activeRepo.promptsJson())
             _promptDraft.value = promptDraftFromJson(activeRepo.promptDraftJson())
             _pickEvents.value = activeRepo.pickEvents()
@@ -719,8 +707,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _toast.value = "Couldn't move the task. Try again."
             return@io
         }
-        BookingScheduler.syncAll(ctx)
-        _bookings.value = repo.bookingsAll()
         val updatedFrom = repo.getAccount(fromId) ?: fromBefore
         updatedTo?.let { target ->
             // Alarms and notifications are extras. If one of them fails, the move itself
@@ -800,7 +786,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         RenewalScheduler.cancel(ctx, id)
         NotificationManagerCompat.from(ctx).cancel(NotificationHelper.notifId(id))
         NotificationHelper.refreshGroupSummary(ctx)
-        BookingScheduler.cancelForAccount(ctx, id)
         if (a != null) logActivity(id, "ACCOUNT_DELETED", "Account deleted · ${a.name} (${a.provider.label})")
         repo.delete(id)
         if (a != null) PhotoStore.delete(a.photo)
@@ -867,58 +852,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Applies an edited task to the one check-in [a] points at ([Account.currentCheckInId]): its text and
-     * its plan link. Other check-ins of the account, earlier or later, are untouched. A plan this check-in
-     * created automatically and nothing else uses any more is removed, so renames leave no stray plans.
+     * Applies an edited task to the one check-in [a] points at ([Account.currentCheckInId]): its text.
+     * Other check-ins of the account, earlier or later, are untouched.
      */
     private fun retitleCurrentCheckIn(a: Account, task: String, title: String) {
         val histId = a.currentCheckInId
         if (histId <= 0L) return
         val row = repo.historyAll().firstOrNull { it.id == histId && it.accountId == a.id } ?: return
-        if (row.task == task && (title.isBlank() == (row.threadId == null))) return
-        val now = System.currentTimeMillis()
+        if (row.task == task) return
         repo.inTransaction {
-            val oldThreadId = row.threadId
-            val newThreadId: Long? = if (title.isBlank()) null else {
-                val matched = matchThreadTitle(title, repo.threadsAll())
-                if (matched != null) {
-                    if (matched.status != ThreadStatus.ACTIVE && matched.status != ThreadStatus.WAITING) {
-                        repo.saveThread(matched.copy(status = ThreadStatus.ACTIVE, updatedAt = now))
-                    }
-                    matched.id
-                } else repo.saveThread(WorkThread(0, title.trim(), ThreadStatus.ACTIVE, 2, createdAt = now, updatedAt = now, source = ThreadSource.CHECK_IN))
-            }
-            repo.retitleHistory(histId, task, newThreadId)
-            if (oldThreadId != null && oldThreadId != newThreadId) {
-                val old = repo.threadsAll().firstOrNull { it.id == oldThreadId }
-                val unused = old != null && old.source == ThreadSource.CHECK_IN && old.status == ThreadStatus.ACTIVE &&
-                    old.briefGoal.isBlank() && old.briefDecisions.isBlank() && old.briefState.isBlank() &&
-                    repo.historyCountForThread(oldThreadId) == 0 &&
-                    repo.checkpointsForThread(oldThreadId).isEmpty() &&
-                    repo.bookingsAll().none { it.threadId == oldThreadId }
-                if (unused) repo.deleteThread(oldThreadId)
-            }
+            repo.retitleHistory(histId, task)
         }
     }
 
     private fun nameBlankHandoffReceivers(passerId: Long, title: String) {
         val fills = blankHandoffReceivers(repo.historyAll(), repo.accounts(), passerId)
         if (fills.isEmpty()) return
-        val now = System.currentTimeMillis()
         repo.inTransaction {
-            val matched = matchThreadTitle(title, repo.threadsAll())
-            val threadId = if (matched != null) {
-                if (matched.status != ThreadStatus.ACTIVE && matched.status != ThreadStatus.WAITING) {
-                    repo.saveThread(matched.copy(status = ThreadStatus.ACTIVE, updatedAt = now))
-                }
-                matched.id
-            } else repo.saveThread(WorkThread(0, title.trim(), ThreadStatus.ACTIVE, 2, createdAt = now, updatedAt = now, source = ThreadSource.CHECK_IN))
             fills.forEach { f ->
                 val receiver = repo.getAccount(f.receiverId) ?: return@forEach
                 if (receiver.displayTitle.isNotBlank()) return@forEach
                 repo.update(receiver.copy(taskTitle = title.trim()))
                 logActivity(receiver.id, "TASK_EDITED", "Task: None → ${title.trim()}")
-                repo.linkHistory(f.historyId, threadId)
+                repo.retitleHistory(f.historyId, title.trim())
             }
         }
     }
@@ -950,7 +906,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.update(u)
         logActivity(id, "STATUS_CHANGED", "Alerts: ${a.notifyOn} → $on")
         ReminderScheduler.sync(ctx, u)
-        BookingScheduler.syncAll(ctx)
         if (!on) {
             NotificationManagerCompat.from(ctx).cancel(NotificationHelper.notifId(id))
             NotificationHelper.refreshGroupSummary(ctx)
@@ -965,7 +920,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.update(u)
         logActivity(id, "STATUS_CHANGED", "Quiet alerts: ${a.quietAlerts} → $quiet")
         ReminderScheduler.sync(ctx, u)
-        BookingScheduler.syncAll(ctx)
         refreshAccounts()
         refreshHistory()
     }
@@ -982,7 +936,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.accounts().forEach { logActivity(it.id, "STATUS_CHANGED", "Quiet hours: $oldQuiet → $newQuiet") }
 
             repo.accounts().forEach { ReminderScheduler.sync(ctx, it) }
-            BookingScheduler.syncAll(ctx)
             refreshHistory()
         }
     }
@@ -1127,8 +1080,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!account.active) { _toast.value = "${account.name} is not in use"; return@io }
         val u = repo.checkIn(id, task, startedAt, checkInMinutes(account, _cycle.value), source, via) ?: return@io
         if (!LedgerRepository.isDemoActive()) {
-            BookingScheduler.syncAll(ctx)
-            _bookings.value = repo.bookingsAll()
             if (u.resetAt > System.currentTimeMillis()) ReminderScheduler.sync(ctx, u)
             else ReminderScheduler.cancel(ctx, u.id)
             NotificationManagerCompat.from(ctx).cancel(NotificationHelper.notifId(id))
@@ -1164,36 +1115,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- history --------------------------------------------------------------------------
 
-    fun deleteThread(id: Long) = io {
-        BookingScheduler.cancelForThread(ctx, id)
-        repo.deleteThread(id)
-        refreshHistory()
-        _bookings.value = repo.bookingsAll()
-    }
-
-    fun saveThread(thread: WorkThread) = io {
-        if (thread.status == ThreadStatus.DONE) BookingScheduler.cancelForThread(ctx, thread.id)
-        repo.saveThread(thread.copy(updatedAt = System.currentTimeMillis()))
-        refreshHistory()
-        _bookings.value = repo.bookingsAll()
-    }
-
     fun setAccountBestFor(accountId: Long, skills: Set<Skill>) = io {
         repo.setAccountBestFor(accountId, skills)
         refreshAccounts()
-    }
-
-    fun setThreadNeeds(threadId: Long, skill: Skill?) = io {
-        repo.setThreadNeeds(threadId, skill)
-        refreshHistory()
-    }
-
-    fun createSlotBooking(threadId: Long, accountId: Long, slotAt: Long) = io {
-        if (LedgerRepository.isDemoActive()) return@io
-        val bookingId = repo.createBooking(threadId, accountId, slotAt, System.currentTimeMillis())
-        repo.bookingsAll().firstOrNull { it.id == bookingId }?.let { BookingScheduler.sync(ctx, it) }
-        _bookings.value = repo.bookingsAll()
-        _toast.value = "Slot booked"
     }
 
     // ---- Prompt Board -----------------------------------------------------------------------
@@ -1332,37 +1256,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         writePrompts(_prompts.value.map { if (it.id == id) it.copy(uses = it.uses + 1, lastUsed = now) else it })
     }
 
-    fun removeSlotBooking(id: Long) = io {
-        BookingScheduler.cancel(ctx, id)
-        repo.deleteBooking(id)
-        _bookings.value = repo.bookingsAll()
-        _toast.value = "Booking removed"
-    }
-
-    /** Logs a deliberate Ledger continuation or handoff choice against its target account. */
-    fun logThreadAction(threadId: Long, accountId: Long, choice: String) = io {
-        val thread = repo.threadsAll().firstOrNull { it.id == threadId } ?: return@io
-        val account = repo.getAccount(accountId) ?: return@io
-        repo.addHistory(accountId, System.currentTimeMillis(), thread.title, threadId, "THREAD_$choice")
-        refreshHistory()
-        _toast.value = if (choice == "HANDOFF") "Handoff selected" else "Thread continued"
-    }
-
     fun pinHistory(id: Long, pinned: Boolean) = io {
         repo.pinHistory(id, pinned)
         refreshHistory()
     }
 
-    fun linkHistory(id: Long, threadId: Long?) = io {
-        repo.linkHistory(id, threadId)
-        refreshHistory()
-    }
-
     fun clearHistory(accountId: Long?) = io {
-        if (accountId == null) {
-            val checkInThreadIds = repo.threadsAll().filter { it.source == ThreadSource.CHECK_IN }.map { it.id }.toSet()
-            repo.bookingsAll().filter { it.done || it.threadId in checkInThreadIds }.forEach { BookingScheduler.cancel(ctx, it.id) }
-        }
         repo.clearHistory(accountId)
         refreshAccounts()
         refreshHistory()
@@ -1611,7 +1510,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val realRepo = LedgerRepository.get(ctx)
                     val old = realRepo.accounts()
-                    val oldBookings = realRepo.bookingsAll()
                     val newPhotos = ArrayList<String>()
                     val parts = data.parts
                     val ok = try {
@@ -1621,14 +1519,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             // A chosen animal is kept as text; only gallery photos are files.
                             b.account.copy(photo = path.ifEmpty { b.account.photo.takeIf { isGeneratedPhoto(it) }.orEmpty() })
                         }
-                        realRepo.restoreParts(parts, restored, data.history, data.groups, data.models, data.lastExpanded, data.threads, data.checkpoints, data.bookings, data.projectsJson, data.ratings, data.lastTasks)
+                        realRepo.restoreParts(parts, restored, data.history, data.groups, data.models, data.lastExpanded, data.projectsJson, data.ratings, data.lastTasks)
                         true
                     } catch (e: Exception) {
                         newPhotos.forEach { PhotoStore.delete(it) }
                         false
                     }
                     if (ok) {
-                        oldBookings.forEach { BookingScheduler.cancel(ctx, it.id) }
                         if (parts.accounts) old.forEach { a ->
                             ReminderScheduler.cancel(ctx, a.id)
                             RenewalScheduler.cancel(ctx, a.id)
@@ -1639,7 +1536,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             RenewalScheduler.sync(ctx, account)
                             ReminderScheduler.sync(ctx, account)
                         }
-                        BookingScheduler.syncAll(ctx)
                         NotificationHelper.refreshGroupSummary(ctx)
                         _sheets.value = emptyList()
                         _filter.value = ListFilter()

@@ -59,14 +59,12 @@ internal fun accountMatchesLatestFlowTask(account: Account, taskTitle: String, u
 }
 
 /**
- * Build project task chains only from real check-ins. Explicit thread IDs are authoritative;
- * legacy rows are matched by normalized title inside the project.
+ * Build project task chains only from real check-ins, matched by normalized title inside the project.
  */
 internal fun buildLedgerFlowTasks(
     project: LedgerFlowProject,
     accounts: List<Account>,
     history: List<HistoryEntry>,
-    threads: List<WorkThread> = emptyList(),
     now: Long
 ): List<LedgerFlowTask> {
     val memberIds = project.accounts.map { it.id }.toSet()
@@ -74,23 +72,17 @@ internal fun buildLedgerFlowTasks(
         it.accountId in memberIds && it.isCheckIn
     }.sortedWith(compareBy<HistoryEntry> { it.ts }.thenBy { it.id })
 
-    // Thread-linked and legacy rows share the same project-local normalized-title key.
-    // Prefer the linked thread's title when one is available, but retain the row title
-    // as a fallback for older or partially migrated history.
+    // Rows share the same project-local normalized-title key.
     val buckets = linkedMapOf<String, MutableList<HistoryEntry>>()
     val untitledKeys = mutableSetOf<String>()
     val displayTitles = linkedMapOf<String, String>()
     rows.forEach { entry ->
-        val linkedTitle = entry.threadId?.let { id -> threads.firstOrNull { it.id == id }?.title }
-            ?.takeIf { it.isNotBlank() }
         val rowTitle = splitTask(entry.task).first.ifBlank { entry.task.trim() }
-        val taskTitle = rowTitle.ifBlank { linkedTitle.orEmpty() }
-        val normalized = normalizedFlowTitle(taskTitle)
+        val normalized = normalizedFlowTitle(rowTitle)
         if (normalized.isNotBlank()) {
             val key = "title:$normalized"
             buckets.getOrPut(key) { mutableListOf() }.add(entry)
-            if (linkedTitle != null) displayTitles[key] = linkedTitle
-            else if (key !in displayTitles) displayTitles[key] = rowTitle
+            if (key !in displayTitles) displayTitles[key] = rowTitle
         } else {
             // A check-in that never had a task name still happened: one card per account.
             val key = "untitled:${entry.accountId}"
@@ -213,14 +205,13 @@ internal fun findLedgerActivity(
     groups: List<GroupInfo>,
     groupSort: GroupSort,
     history: List<HistoryEntry>,
-    threads: List<WorkThread>,
     accountId: Long,
     firstTs: Long,
     now: Long
 ): LedgerActivity? {
     val project = ledgerFlowProjects(accounts, groups, groupSort)
         .firstOrNull { project -> project.accounts.any { it.id == accountId } } ?: return null
-    buildLedgerFlowTasks(project, accounts, history, threads, now).forEach { task ->
+    buildLedgerFlowTasks(project, accounts, history, now).forEach { task ->
         val i = task.cards.indexOfFirst { it.accountId == accountId && it.firstTs == firstTs }
         if (i >= 0) return LedgerActivity(task, i)
     }

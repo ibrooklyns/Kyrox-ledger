@@ -35,7 +35,7 @@ class BackupAccount(val account: Account, val photoBytes: ByteArray?)
 
 /**
  * Which parts a backup holds. Accounts = profiles, groups, models, power ratings and cooling (reset)
- * times. History = every check-in/task, the activity log and work threads. Projects = projects and tasks.
+ * times. History = every check-in/task and the activity log. Projects = projects and tasks.
  */
 data class BackupParts(val accounts: Boolean = true, val history: Boolean = true, val projects: Boolean = true) {
     val any: Boolean get() = accounts || history || projects
@@ -59,9 +59,6 @@ class BackupData(
     val groups: List<GroupInfo>,
     val models: List<String>,
     val lastExpanded: Long?,
-    val threads: List<WorkThread> = emptyList(),
-    val checkpoints: List<Checkpoint> = emptyList(),
-    val bookings: List<SlotBooking> = emptyList(),
     val projectsJson: String? = null,
     val ratings: List<WindowRating> = emptyList(),
     val lastTasks: List<AccountLastTask> = emptyList(),
@@ -237,33 +234,12 @@ object LedgerBackup {
             history.put(
                 JSONObject().put("id", h.id).put("accountId", h.accountId)
                     .put("ts", h.ts).put("task", h.task)
-                    .put("threadId", h.threadId ?: JSONObject.NULL).put("kind", h.kind ?: JSONObject.NULL)
+                    .put("kind", h.kind ?: JSONObject.NULL)
                     .put("pinned", h.pinned).put("via", h.via ?: JSONObject.NULL)
                     .put("fromAccountId", h.fromAccountId ?: JSONObject.NULL)
             )
         }
         root.put("history", history)
-        val threads = JSONArray()
-        for (t in if (parts.history) s.threads else emptyList()) threads.put(JSONObject().put("id", t.id).put("title", t.title)
-            .put("status", t.status.name).put("priority", t.priority)
-            .put("due", t.due ?: JSONObject.NULL).put("preferredProvider", t.preferredProvider?.name ?: JSONObject.NULL)
-            .put("nextStep", t.nextStep).put("createdAt", t.createdAt).put("updatedAt", t.updatedAt)
-            .put("source", t.source).put("briefGoal", t.briefGoal)
-            .put("briefDecisions", t.briefDecisions).put("briefState", t.briefState)
-            .put("briefAt", t.briefAt).put("needs", t.needs?.name ?: JSONObject.NULL))
-        root.put("threads", threads)
-
-        val checkpoints = JSONArray()
-        for (c in if (parts.history) s.checkpoints else emptyList()) checkpoints.put(JSONObject().put("id", c.id).put("threadId", c.threadId)
-            .put("accountId", c.accountId ?: JSONObject.NULL).put("provider", c.provider.name)
-            .put("ts", c.ts).put("text", c.text).put("source", c.source))
-        root.put("checkpoints", checkpoints)
-
-        val bookings = JSONArray()
-        for (b in if (parts.history) s.bookings else emptyList()) bookings.put(JSONObject().put("id", b.id).put("threadId", b.threadId)
-            .put("accountId", b.accountId).put("slotAt", b.slotAt).put("createdAt", b.createdAt).put("done", b.done))
-        root.put("bookings", bookings)
-
         val groups = JSONArray()
         for (g in if (parts.accounts) s.groups else emptyList()) groups.put(JSONObject().put("name", g.name).put("description", g.description))
         root.put("groups", groups)
@@ -367,7 +343,6 @@ object LedgerBackup {
                 val id = o.getLong("id")
                 if (id <= 0L || !historyIds.add(id)) throw BackupException(NOT_A_BACKUP)
                 history.add(HistoryEntry(id, o.getLong("accountId"), o.getLong("ts"), o.optString("task", ""),
-                    o.opt("threadId").takeUnless { it == JSONObject.NULL }?.let { o.optLong("threadId") },
                     o.opt("kind").takeUnless { it == JSONObject.NULL }?.let { o.optString("kind") },
                     o.optBoolean("pinned", false),
                     o.opt("via").takeUnless { it == JSONObject.NULL }?.let { o.optString("via") },
@@ -405,50 +380,6 @@ object LedgerBackup {
             val lastExpanded = if (root.has("lastExpanded") && !root.isNull("lastExpanded"))
                 root.getLong("lastExpanded").takeIf { it in accountIds } else null
 
-            val threads = ArrayList<WorkThread>()
-            root.optJSONArray("threads")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    threads += WorkThread(o.optLong("id"), o.optString("title"),
-                        runCatching { ThreadStatus.valueOf(o.optString("status", "ACTIVE")) }.getOrDefault(ThreadStatus.ACTIVE),
-                        o.optInt("priority", 2).coerceIn(1,3),
-                        o.opt("due").takeUnless { it == JSONObject.NULL }?.let { o.optLong("due") },
-                        o.opt("preferredProvider").takeUnless { it == JSONObject.NULL }?.let { Provider.fromDb(o.optString("preferredProvider")) },
-                        o.optString("nextStep"), o.optLong("createdAt"), o.optLong("updatedAt"), o.optString("source", ""),
-                        o.optString("briefGoal", ""), o.optString("briefDecisions", ""), o.optString("briefState", ""),
-                        o.optLong("briefAt", 0L), Skill.fromDb(o.optString("needs", "")))
-                }
-            }
-            val threadIds = threads.map { it.id }.filter { it > 0L }.toSet()
-            val checkpoints = ArrayList<Checkpoint>()
-            val checkpointIds = HashSet<Long>()
-            root.optJSONArray("checkpoints")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val id = o.optLong("id")
-                    val threadId = o.optLong("threadId")
-                    val accountId = o.opt("accountId").takeUnless { it == JSONObject.NULL }?.let { o.optLong("accountId") }
-                    if (id <= 0L || !checkpointIds.add(id) || threadId !in threadIds ||
-                        (declared.accounts && accountId != null && accountId !in accountIds)) throw BackupException(NOT_A_BACKUP)
-                    checkpoints += Checkpoint(id, threadId, accountId,
-                        Provider.fromDb(o.optString("provider", "")), o.optLong("ts"),
-                        o.optString("text").takeLast(CHECKPOINT_MAX), o.optString("source", CheckpointSource.MANUAL))
-                }
-            }
-            val bookings = ArrayList<SlotBooking>()
-            val bookingIds = HashSet<Long>()
-            root.optJSONArray("bookings")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val id = o.optLong("id")
-                    val threadId = o.optLong("threadId")
-                    val accountId = o.optLong("accountId")
-                    if (id <= 0L || !bookingIds.add(id) || threadId !in threadIds || (declared.accounts && accountId !in accountIds)) {
-                        throw BackupException(NOT_A_BACKUP)
-                    }
-                    bookings += SlotBooking(id, threadId, accountId, o.optLong("slotAt"), o.optLong("createdAt"), o.optBoolean("done", false))
-                }
-            }
             val ratings = ArrayList<WindowRating>()
             root.optJSONArray("ratings")?.let { arr ->
                 for (i in 0 until arr.length()) {
@@ -477,7 +408,7 @@ object LedgerBackup {
                 JSONArray(rawProjects)
                 rawProjects
             } else null
-            return BackupData(root.optLong("createdAt", 0L), accounts, history, groups, models, lastExpanded, threads, checkpoints, bookings, projectsJson,
+            return BackupData(root.optLong("createdAt", 0L), accounts, history, groups, models, lastExpanded, projectsJson,
                 ratings, lastTasks, declared.copy(projects = declared.projects && projectsJson != null))
         } catch (e: BackupException) {
             throw e

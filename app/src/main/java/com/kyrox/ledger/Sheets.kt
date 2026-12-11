@@ -1492,7 +1492,6 @@ fun HandoffSheet(
     vm: MainViewModel,
     onDismiss: () -> Unit,
     preferredTargetId: Long? = null,
-    threads: List<WorkThread> = emptyList(),
     history: List<HistoryEntry> = emptyList(),
     groups: List<GroupInfo> = emptyList(),
     groupSort: GroupSort = GroupSort.MANUAL
@@ -1503,17 +1502,14 @@ fun HandoffSheet(
         val paths = remember(history, accounts) { HandoffPaths(history, accounts) }
         // A running account keeps running when it passes its task: both then work on it (collab).
         val share = from?.isRunning(now) == true
-        val relatedThread = remember(threads, from?.displayTitle) {
-            threads.firstOrNull { from?.displayTitle?.equals(it.title, ignoreCase = true) == true }
-        }
         // An account that is still RUNNING a shared task cannot receive another, and a Not in use account never
         // receives one. A Ready account may: its window is over, so the linked rings it still shows are only history.
         val others = accounts.filter { it.id != fromId && it.active && !(paths.holds(it.id) && it.isRunning(now)) }
         // Available = Ready or Running. Cooling accounts hit their limit, so they are left out.
         // Ready accounts come first, most idle first (the same ranking as Up next); Running accounts follow,
         // the one that frees up soonest first.
-        val ranked = remember(others, now, pickEvents, cycleMinutes, ProviderWindows.current, relatedThread?.needs) {
-            val readyRanked = rankNext(others, now, pickEvents, { windowFor(it, cycleMinutes) }, relatedThread?.needs)
+        val ranked = remember(others, now, pickEvents, cycleMinutes, ProviderWindows.current) {
+            val readyRanked = rankNext(others, now, pickEvents, { windowFor(it, cycleMinutes) })
             val runningRanked = others.filter { it.isRunning(now) }
                 .sortedWith(compareBy<Account>({ if (it.openRun) Long.MAX_VALUE else it.resetAt }, { it.position }))
             readyRanked + runningRanked
@@ -2100,7 +2096,7 @@ fun BackupPartsDialog(
                 Spacer(Modifier.height(14.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Accounts — Profiles and photos, groups, models, power ratings and cooling (reset) times", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
-                    Text("History — Every check-in and task, each account's last task with its title, the activity log and work threads", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
+                    Text("History — Every check-in and task, each account's last task with its title and the activity log", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
                     Text("Projects — Projects and their tasks", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
                     Text("Restoring replaces only what the backup holds.", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
                 }

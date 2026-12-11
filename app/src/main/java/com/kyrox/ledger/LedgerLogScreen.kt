@@ -64,7 +64,6 @@ private fun HistoryEntry.logActionLabel(): String = when (kind) {
     "ACCOUNT_DELETED" -> "Account deleted"
     "STATUS_CHANGED" -> "Status changed"
     "UNDO" -> "Undo"
-    "THREAD_RELAY" -> "Thread relayed"
     else -> kind.removePrefix("THREAD_").replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
 }
 

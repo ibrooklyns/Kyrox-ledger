@@ -65,7 +65,6 @@ internal fun searchTasks(
     groups: List<GroupInfo>,
     groupSort: GroupSort,
     history: List<HistoryEntry>,
-    threads: List<WorkThread>,
     now: Long
 ): List<SearchHit> {
     val words = searchTokens(query)
@@ -73,7 +72,7 @@ internal fun searchTasks(
     val byId = accounts.associateBy { it.id }
     val found = ArrayList<Pair<LedgerFlowTask, String>>()
     ledgerFlowProjects(accounts, groups, groupSort).forEach { project ->
-        buildLedgerFlowTasks(project, accounts, history, threads, now)
+        buildLedgerFlowTasks(project, accounts, history, now)
             .filter { !it.untitled }
             .filter { task ->
                 val hay = (task.title + " " + task.cards.flatMap { c -> c.entries.map { it.task } }.joinToString(" ")).lowercase()

@@ -62,10 +62,7 @@ private class LedgerDb(context: Context, databaseName: String = "ledger.db") :
         createModelCatalog(db)
         createGroupTable(db)
         createStateTable(db)
-        createThreadsTable(db)
         createPickTable(db)
-        createRelayTables(db)
-        createRunwayTables(db)
         createRatingsTable(db)
     }
 
@@ -93,20 +90,6 @@ private class LedgerDb(context: Context, databaseName: String = "ledger.db") :
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
                 "name TEXT NOT NULL COLLATE NOCASE UNIQUE)"
         )
-    }
-
-    private fun createThreadsTable(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE IF NOT EXISTS threads (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ACTIVE', priority INTEGER NOT NULL DEFAULT 2, due INTEGER, preferred_provider TEXT, next_step TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '', brief_goal TEXT NOT NULL DEFAULT '', brief_decisions TEXT NOT NULL DEFAULT '', brief_state TEXT NOT NULL DEFAULT '', brief_at INTEGER NOT NULL DEFAULT 0, needs TEXT NOT NULL DEFAULT '')")
-    }
-
-    private fun createRelayTables(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE IF NOT EXISTS checkpoints (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL, account_id INTEGER, provider TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'MANUAL')")
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkpoints_thread_ts ON checkpoints(thread_id, ts)")
-    }
-
-    private fun createRunwayTables(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE IF NOT EXISTS slot_bookings (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL, account_id INTEGER NOT NULL, slot_at INTEGER NOT NULL, created_at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_slot_bookings_time ON slot_bookings(slot_at, done)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -168,27 +151,11 @@ private class LedgerDb(context: Context, databaseName: String = "ledger.db") :
             if (!hasHistoryColumn(db, "thread_id")) db.execSQL("ALTER TABLE history ADD COLUMN thread_id INTEGER")
             if (!hasHistoryColumn(db, "kind")) db.execSQL("ALTER TABLE history ADD COLUMN kind TEXT")
             if (!hasHistoryColumn(db, "pinned")) db.execSQL("ALTER TABLE history ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
-            createThreadsTable(db)
         }
         if (oldVersion < 16) createPickTable(db)
         if (oldVersion < 17 && !hasHistoryColumn(db, "via")) db.execSQL("ALTER TABLE history ADD COLUMN via TEXT")
-        // Version 18: remember whether a plan was made by hand or by a check-in (blank = older plan, kept as is).
-        if (oldVersion < 18 && !hasThreadColumn(db, "source")) db.execSQL("ALTER TABLE threads ADD COLUMN source TEXT NOT NULL DEFAULT ''")
-        // Version 19: Relay briefs, skill matching, checkpoints and Runway bookings.
-        if (oldVersion < 19) {
-            if (!hasAccountColumn(db, "best_for")) db.execSQL("ALTER TABLE accounts ADD COLUMN best_for TEXT NOT NULL DEFAULT ''")
-            listOf(
-                "brief_goal" to "TEXT NOT NULL DEFAULT ''",
-                "brief_decisions" to "TEXT NOT NULL DEFAULT ''",
-                "brief_state" to "TEXT NOT NULL DEFAULT ''",
-                "brief_at" to "INTEGER NOT NULL DEFAULT 0",
-                "needs" to "TEXT NOT NULL DEFAULT ''"
-            ).forEach { (column, definition) ->
-                if (!hasThreadColumn(db, column)) db.execSQL("ALTER TABLE threads ADD COLUMN $column $definition")
-            }
-            createRelayTables(db)
-            createRunwayTables(db)
-        }
+        // Version 19: skill matching.
+        if (oldVersion < 19 && !hasAccountColumn(db, "best_for")) db.execSQL("ALTER TABLE accounts ADD COLUMN best_for TEXT NOT NULL DEFAULT ''")
         // Version 20: the Running state. A timer that was set by hand (no check-in behind it) was a limit,
         // so it stays COOLING; timers from a check-in become RUNNING until the limit is marked.
         if (oldVersion < 20) {
@@ -244,14 +211,6 @@ private class LedgerDb(context: Context, databaseName: String = "ledger.db") :
                 "lasted INTEGER, outcome INTEGER, understood INTEGER, context INTEGER, speed INTEGER)"
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_ratings_account ON window_ratings(account_id, ts)")
-    }
-
-    private fun hasThreadColumn(db: SQLiteDatabase, columnName: String): Boolean {
-        db.rawQuery("PRAGMA table_info(threads)", null).use { c ->
-            val i = c.getColumnIndexOrThrow("name")
-            while (c.moveToNext()) if (c.getString(i) == columnName) return true
-        }
-        return false
     }
 
     /** One row per Up next swipe or check-in choice; the Up next picker learns from it. */
@@ -423,9 +382,6 @@ class LedgerSnapshot(
     val groups: List<GroupInfo>,
     val models: List<String>,
     val lastExpanded: Long?,
-    val threads: List<WorkThread> = emptyList(),
-    val checkpoints: List<Checkpoint> = emptyList(),
-    val bookings: List<SlotBooking> = emptyList(),
     val projectsJson: String? = null,
     val ratings: List<WindowRating> = emptyList(),
     val parts: BackupParts = BackupParts()
@@ -515,8 +471,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
             db.delete("history", "account_id = ? AND (kind IS NULL OR kind = 'CHECK_IN' OR kind LIKE 'THREAD_%')", arrayOf(id.toString()))
             db.delete("pick_events", "account_id = ?", arrayOf(id.toString()))
             db.delete("window_ratings", "account_id = ?", arrayOf(id.toString()))
-            db.delete("checkpoints", "account_id = ?", arrayOf(id.toString()))
-            db.delete("slot_bookings", "account_id = ?", arrayOf(id.toString()))
             db.delete("accounts", "id = ?", arrayOf(id.toString()))
             if (lastExpandedId() == id) setLastExpanded(null)
             db.setTransactionSuccessful()
@@ -539,9 +493,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
                 if (parts.accounts) groups() else emptyList(),
                 if (parts.accounts) models() else emptyList(),
                 if (parts.accounts) lastExpandedId() else null,
-                if (parts.history) threadsAll() else emptyList(),
-                if (parts.history) checkpointsAll() else emptyList(),
-                if (parts.history) bookingsAll() else emptyList(),
                 projectsPayloadForBackup(projectsJson(), parts.projects, isDemoActive()),
                 if (parts.accounts) ratingsAll() else emptyList(),
                 parts
@@ -563,9 +514,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
         groups: List<GroupInfo>,
         models: List<String>,
         lastExpanded: Long?,
-        threads: List<WorkThread> = emptyList(),
-        checkpoints: List<Checkpoint> = emptyList(),
-        bookings: List<SlotBooking> = emptyList(),
         projectsJson: String? = null
     ) {
         val db = helper.writableDatabase
@@ -589,9 +537,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
             db.delete("acct_groups", null, null)
             db.delete("models", null, null)
             db.delete("app_state", null, null)
-            db.delete("threads", null, null)
-            db.delete("checkpoints", null, null)
-            db.delete("slot_bookings", null, null)
             accounts.forEach { a ->
                 val v = a.toValues()
                 v.put("id", a.id)
@@ -603,39 +548,11 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
                 v.put("account_id", h.accountId)
                 v.put("ts", h.ts)
                 v.put("task", h.task)
-                if (h.threadId == null) v.putNull("thread_id") else v.put("thread_id", h.threadId)
                 if (h.kind == null) v.putNull("kind") else v.put("kind", h.kind)
                 v.put("pinned", if (h.pinned) 1 else 0)
                 if (h.via == null) v.putNull("via") else v.put("via", h.via)
                 if (h.fromAccountId == null) v.putNull("from_account_id") else v.put("from_account_id", h.fromAccountId)
                 db.insertOrThrow("history", null, v)
-            }
-            threads.forEach { t ->
-                val v = ContentValues().apply {
-                    put("id", t.id); put("title", t.title); put("status", t.status.name)
-                    put("priority", t.priority.coerceIn(1,3)); if (t.due == null) putNull("due") else put("due", t.due)
-                    if (t.preferredProvider == null) putNull("preferred_provider") else put("preferred_provider", t.preferredProvider.name)
-                    put("next_step", t.nextStep); put("created_at", t.createdAt); put("updated_at", t.updatedAt)
-                    put("source", t.source); put("brief_goal", t.briefGoal); put("brief_decisions", t.briefDecisions)
-            put("brief_state", t.briefState); put("brief_at", t.briefAt); put("needs", t.needs?.name ?: "")
-                }
-                db.insertOrThrow("threads", null, v)
-            }
-            newestCheckpointsPerThread(checkpoints).forEach { checkpoint ->
-                val v = ContentValues().apply {
-                    put("id", checkpoint.id); put("thread_id", checkpoint.threadId)
-                    if (checkpoint.accountId == null) putNull("account_id") else put("account_id", checkpoint.accountId)
-                    put("provider", checkpoint.provider.name); put("ts", checkpoint.ts)
-                    put("text", checkpoint.text.takeLast(CHECKPOINT_MAX)); put("source", checkpoint.source)
-                }
-                db.insertOrThrow("checkpoints", null, v)
-            }
-            bookings.forEach { booking ->
-                val v = ContentValues().apply {
-                    put("id", booking.id); put("thread_id", booking.threadId); put("account_id", booking.accountId)
-                    put("slot_at", booking.slotAt); put("created_at", booking.createdAt); put("done", if (booking.done) 1 else 0)
-                }
-                db.insertOrThrow("slot_bookings", null, v)
             }
             groups.forEachIndexed { i, g ->
                 val v = ContentValues()
@@ -671,7 +588,7 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
 
     /**
      * Restores only the parts a backup holds; everything else in the app stays as it is. All or nothing.
-     * Accounts: accounts, groups, models, power ratings. History: check-ins, log, threads, bookings (and each
+     * Accounts: accounts, groups, models, power ratings. History: check-ins, log (and each
      * account's last task when accounts themselves are not restored). Projects: the projects payload.
      * Rows left pointing at something that no longer exists are tidied up inside the same transaction.
      */
@@ -682,9 +599,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
         groups: List<GroupInfo>,
         models: List<String>,
         lastExpanded: Long?,
-        threads: List<WorkThread>,
-        checkpoints: List<Checkpoint>,
-        bookings: List<SlotBooking>,
         projectsJson: String?,
         ratings: List<WindowRating>,
         lastTasks: List<AccountLastTask>
@@ -733,48 +647,14 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
 
             if (parts.history) {
                 db.delete("history", null, null)
-                db.delete("threads", null, null)
-                db.delete("checkpoints", null, null)
-                db.delete("slot_bookings", null, null)
                 history.filter { it.accountId in accountIds }.forEach { h ->
                     val v = ContentValues()
                     v.put("id", h.id); v.put("account_id", h.accountId); v.put("ts", h.ts); v.put("task", h.task)
-                    if (h.threadId == null) v.putNull("thread_id") else v.put("thread_id", h.threadId)
                     if (h.kind == null) v.putNull("kind") else v.put("kind", h.kind)
                     v.put("pinned", if (h.pinned) 1 else 0)
                     if (h.via == null) v.putNull("via") else v.put("via", h.via)
                     if (h.fromAccountId == null) v.putNull("from_account_id") else v.put("from_account_id", h.fromAccountId)
                     db.insertOrThrow("history", null, v)
-                }
-                threads.forEach { t ->
-                    val v = ContentValues().apply {
-                        put("id", t.id); put("title", t.title); put("status", t.status.name)
-                        put("priority", t.priority.coerceIn(1, 3)); if (t.due == null) putNull("due") else put("due", t.due)
-                        if (t.preferredProvider == null) putNull("preferred_provider") else put("preferred_provider", t.preferredProvider.name)
-                        put("next_step", t.nextStep); put("created_at", t.createdAt); put("updated_at", t.updatedAt)
-                        put("source", t.source); put("brief_goal", t.briefGoal); put("brief_decisions", t.briefDecisions)
-                        put("brief_state", t.briefState); put("brief_at", t.briefAt); put("needs", t.needs?.name ?: "")
-                    }
-                    db.insertOrThrow("threads", null, v)
-                }
-                val threadIds = threads.map { it.id }.toSet()
-                newestCheckpointsPerThread(checkpoints)
-                    .filter { it.threadId in threadIds && (it.accountId == null || it.accountId in accountIds) }
-                    .forEach { checkpoint ->
-                        val v = ContentValues().apply {
-                            put("id", checkpoint.id); put("thread_id", checkpoint.threadId)
-                            if (checkpoint.accountId == null) putNull("account_id") else put("account_id", checkpoint.accountId)
-                            put("provider", checkpoint.provider.name); put("ts", checkpoint.ts)
-                            put("text", checkpoint.text.takeLast(CHECKPOINT_MAX)); put("source", checkpoint.source)
-                        }
-                        db.insertOrThrow("checkpoints", null, v)
-                    }
-                bookings.filter { it.threadId in threadIds && it.accountId in accountIds }.forEach { booking ->
-                    val v = ContentValues().apply {
-                        put("id", booking.id); put("thread_id", booking.threadId); put("account_id", booking.accountId)
-                        put("slot_at", booking.slotAt); put("created_at", booking.createdAt); put("done", if (booking.done) 1 else 0)
-                    }
-                    db.insertOrThrow("slot_bookings", null, v)
                 }
                 if (!parts.accounts) {
                     // Keep each existing account's last task and title in step with the restored history.
@@ -788,8 +668,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
             } else if (parts.accounts) {
                 // Accounts replaced, history kept: drop rows of accounts that are gone.
                 db.execSQL("DELETE FROM history WHERE account_id NOT IN (SELECT id FROM accounts)")
-                db.execSQL("DELETE FROM slot_bookings WHERE account_id NOT IN (SELECT id FROM accounts)")
-                db.execSQL("DELETE FROM checkpoints WHERE account_id IS NOT NULL AND account_id NOT IN (SELECT id FROM accounts)")
             }
             if (parts.accounts != parts.history) {
                 // Pointers into the history that no longer match it: newest check-in, or none.
@@ -1078,7 +956,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
             .use { c ->
                 while (c.moveToNext()) {
                     out.add(HistoryEntry(c.lng("id"), c.lng("account_id"), c.lng("ts"), c.str("task"),
-                        c.getColumnIndex("thread_id").let { if (it < 0 || c.isNull(it)) null else c.getLong(it) },
                         c.getColumnIndex("kind").let { if (it < 0 || c.isNull(it)) null else c.getString(it) },
                         c.getColumnIndex("pinned").let { it >= 0 && c.getInt(it) == 1 },
                         c.getColumnIndex("via").let { if (it < 0 || c.isNull(it)) null else c.getString(it) },
@@ -1126,10 +1003,9 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
         }
     }
 
-    fun addHistory(accountId: Long, ts: Long, task: String, threadId: Long? = null, kind: String? = null): Long {
+    fun addHistory(accountId: Long, ts: Long, task: String, kind: String? = null): Long {
         val v = ContentValues()
         v.put("account_id", accountId); v.put("ts", ts); v.put("task", task)
-        if (threadId == null) v.putNull("thread_id") else v.put("thread_id", threadId)
         if (kind == null) v.putNull("kind") else v.put("kind", kind)
         return helper.writableDatabase.insert("history", null, v)
     }
@@ -1138,134 +1014,13 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
         helper.writableDatabase.update("history", ContentValues().apply { put("pinned", if (pinned) 1 else 0) }, "id=?", arrayOf(id.toString()))
     }
 
-    /** Rewrites one check-in's task text and thread link (a title edited after the check-in). */
-    fun retitleHistory(id: Long, task: String, threadId: Long?) {
-        helper.writableDatabase.update("history", ContentValues().apply {
-            put("task", task)
-            if (threadId == null) putNull("thread_id") else put("thread_id", threadId)
-        }, "id=?", arrayOf(id.toString()))
-    }
-
-    fun historyCountForThread(threadId: Long): Int =
-        helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM history WHERE thread_id = ?", arrayOf(threadId.toString())).use { c ->
-            if (c.moveToFirst()) c.getInt(0) else 0
-        }
-
-    fun linkHistory(id: Long, threadId: Long?) {
-        helper.writableDatabase.update("history", ContentValues().apply { if (threadId == null) putNull("thread_id") else put("thread_id", threadId) }, "id=?", arrayOf(id.toString()))
-    }
-
-    fun threadsAll(): List<WorkThread> {
-        val out = mutableListOf<WorkThread>()
-        helper.readableDatabase.rawQuery("SELECT * FROM threads ORDER BY updated_at DESC", null).use { c ->
-            while (c.moveToNext()) out += WorkThread(c.lng("id"), c.str("title"),
-                runCatching { ThreadStatus.valueOf(c.str("status")) }.getOrDefault(ThreadStatus.ACTIVE),
-                c.int("priority").coerceIn(1,3), c.getColumnIndex("due").let { if (it < 0 || c.isNull(it)) null else c.getLong(it) },
-                c.getColumnIndex("preferred_provider").let { if (it < 0 || c.isNull(it) || c.getString(it).isBlank() ) null else Provider.fromDb(c.getString(it)) },
-                c.str("next_step"), c.lng("created_at"), c.lng("updated_at"),
-                c.getColumnIndex("source").let { if (it < 0 || c.isNull(it)) "" else c.getString(it) },
-                c.getColumnIndex("brief_goal").let { if (it < 0) "" else c.getString(it) ?: "" },
-                c.getColumnIndex("brief_decisions").let { if (it < 0) "" else c.getString(it) ?: "" },
-                c.getColumnIndex("brief_state").let { if (it < 0) "" else c.getString(it) ?: "" },
-                c.getColumnIndex("brief_at").let { if (it < 0) 0L else c.getLong(it) },
-                c.getColumnIndex("needs").let { if (it < 0) null else Skill.fromDb(c.getString(it)) })
-        }
-        return out
-    }
-
-    fun saveThread(thread: WorkThread): Long {
-        val values = ContentValues().apply {
-            put("title", thread.title.trim()); put("status", thread.status.name); put("priority", thread.priority.coerceIn(1,3))
-            if (thread.due == null) putNull("due") else put("due", thread.due)
-            if (thread.preferredProvider == null) putNull("preferred_provider") else put("preferred_provider", thread.preferredProvider.name)
-            put("next_step", thread.nextStep); put("created_at", thread.createdAt); put("updated_at", thread.updatedAt)
-            put("source", thread.source); put("brief_goal", thread.briefGoal); put("brief_decisions", thread.briefDecisions)
-            put("brief_state", thread.briefState); put("brief_at", thread.briefAt); put("needs", thread.needs?.name ?: "")
-        }
-        if (thread.id > 0) {
-            helper.writableDatabase.update("threads", values, "id=?", arrayOf(thread.id.toString()))
-            if (thread.status == ThreadStatus.DONE) helper.writableDatabase.delete("slot_bookings", "thread_id=?", arrayOf(thread.id.toString()))
-            return thread.id
-        }
-        return helper.writableDatabase.insert("threads", null, values)
-    }
-
-    fun deleteThread(id: Long) {
-        val db = helper.writableDatabase
-        db.update("history", ContentValues().apply { putNull("thread_id") }, "thread_id=?", arrayOf(id.toString()))
-        db.delete("checkpoints", "thread_id=?", arrayOf(id.toString()))
-        db.delete("slot_bookings", "thread_id=?", arrayOf(id.toString()))
-        db.delete("threads", "id=?", arrayOf(id.toString()))
-        helper.writableDatabase.update("history", ContentValues().apply { putNull("thread_id") }, "thread_id=?", arrayOf(id.toString()))
-    }
-
-    fun checkpointsAll(): List<Checkpoint> {
-        val out = mutableListOf<Checkpoint>()
-        helper.readableDatabase.rawQuery("SELECT * FROM checkpoints ORDER BY ts DESC, id DESC", null).use { c ->
-            while (c.moveToNext()) out += Checkpoint(
-                c.lng("id"), c.lng("thread_id"),
-                c.getColumnIndex("account_id").let { if (it < 0 || c.isNull(it)) null else c.getLong(it) },
-                Provider.fromDb(c.str("provider")), c.lng("ts"), c.str("text"), c.str("source")
-            )
-        }
-        return out
-    }
-
-    fun checkpointsForThread(threadId: Long): List<Checkpoint> =
-        checkpointsAll().filter { it.threadId == threadId }
-
-    fun addCheckpoint(threadId: Long, accountId: Long?, provider: Provider, ts: Long, text: String, source: String = CheckpointSource.MANUAL): Long {
-        val body = text.takeLast(CHECKPOINT_MAX)
-        val db = helper.writableDatabase
-        val values = ContentValues().apply {
-            put("thread_id", threadId); if (accountId == null) putNull("account_id") else put("account_id", accountId)
-            put("provider", provider.name); put("ts", ts); put("text", body); put("source", source)
-        }
-        db.beginTransaction()
-        try {
-            val id = db.insertOrThrow("checkpoints", null, values)
-            db.execSQL("DELETE FROM checkpoints WHERE thread_id = ? AND id NOT IN (SELECT id FROM checkpoints WHERE thread_id = ? ORDER BY ts DESC, id DESC LIMIT ?)",
-                arrayOf(threadId, threadId, CHECKPOINT_LIMIT))
-            db.setTransactionSuccessful()
-            return id
-        } finally {
-            db.endTransaction()
-        }
-    }
-
-    fun deleteCheckpoint(id: Long) {
-        helper.writableDatabase.delete("checkpoints", "id = ?", arrayOf(id.toString()))
-    }
-
-    fun bookingsAll(): List<SlotBooking> {
-        val out = mutableListOf<SlotBooking>()
-        helper.readableDatabase.rawQuery("SELECT * FROM slot_bookings ORDER BY slot_at ASC, id ASC", null).use { c ->
-            while (c.moveToNext()) out += SlotBooking(c.lng("id"), c.lng("thread_id"), c.lng("account_id"), c.lng("slot_at"), c.lng("created_at"), c.int("done") == 1)
-        }
-        return out
-    }
-
-    fun createBooking(threadId: Long, accountId: Long, slotAt: Long, createdAt: Long): Long {
-        val values = ContentValues().apply {
-            put("thread_id", threadId); put("account_id", accountId); put("slot_at", slotAt); put("created_at", createdAt); put("done", 0)
-        }
-        return helper.writableDatabase.insertOrThrow("slot_bookings", null, values)
-    }
-
-    fun completeBooking(id: Long) {
-        helper.writableDatabase.update("slot_bookings", ContentValues().apply { put("done", 1) }, "id = ?", arrayOf(id.toString()))
-    }
-
-    fun deleteBooking(id: Long) {
-        helper.writableDatabase.delete("slot_bookings", "id = ?", arrayOf(id.toString()))
+    /** Rewrites one check-in's task text (a title edited after the check-in). */
+    fun retitleHistory(id: Long, task: String) {
+        helper.writableDatabase.update("history", ContentValues().apply { put("task", task) }, "id=?", arrayOf(id.toString()))
     }
 
     fun setAccountBestFor(accountId: Long, skills: Set<Skill>) {
         helper.writableDatabase.update("accounts", ContentValues().apply { put("best_for", skillsToCsv(skills)) }, "id = ?", arrayOf(accountId.toString()))
-    }
-
-    fun setThreadNeeds(threadId: Long, skill: Skill?) {
-        helper.writableDatabase.update("threads", ContentValues().apply { put("needs", skill?.name ?: "") }, "id = ?", arrayOf(threadId.toString()))
     }
 
     /**
@@ -1290,18 +1045,6 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
                 db.delete("pick_events", null, null)
                 db.delete("window_ratings", null, null)
                 db.update("accounts", reset, null, null)
-                // Plans that a check-in created go with the history; plans made by hand (or older ones) stay.
-                val checkInThreadIds = mutableListOf<String>()
-                db.rawQuery("SELECT id FROM threads WHERE source = ?", arrayOf(ThreadSource.CHECK_IN)).use { c ->
-                    while (c.moveToNext()) checkInThreadIds += c.getLong(0).toString()
-                }
-                checkInThreadIds.forEach { threadId ->
-                    db.delete("checkpoints", "thread_id = ?", arrayOf(threadId))
-                    db.delete("slot_bookings", "thread_id = ?", arrayOf(threadId))
-                }
-                db.delete("threads", "source = ?", arrayOf(ThreadSource.CHECK_IN))
-                db.delete("checkpoints", null, null) // checkpoints are history-derived; manual plans remain intact
-                db.delete("slot_bookings", "done = 1", null)
             } else {
                 val arg = arrayOf(accountId.toString())
                 db.delete("history", "account_id = ?", arg)
@@ -1337,21 +1080,9 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
         val db = helper.writableDatabase
         db.beginTransaction()
         try {
-            // A blank task keeps the account's current one, so the entry still belongs to that thread.
-            val linkTitle = newTitle.ifBlank { a.displayTitle }
-            val threadId = if (linkTitle.isNotBlank()) {
-                val matched = matchThreadTitle(linkTitle, threadsAll())
-                if (matched != null) {
-                    // First check-in of a plan, or work picked up again after "Done": the thread is active again.
-                    if (matched.status != ThreadStatus.ACTIVE && matched.status != ThreadStatus.WAITING) {
-                        saveThread(matched.copy(status = ThreadStatus.ACTIVE, updatedAt = now))
-                    }
-                    matched.id
-                } else saveThread(WorkThread(0, linkTitle.trim(), ThreadStatus.ACTIVE, 2, createdAt = now, updatedAt = now, source = ThreadSource.CHECK_IN))
-            } else null
-            val histId = addHistory(id, now, t, threadId, if (t.isNotBlank()) "CHECK_IN" else "CHECK_IN")
-            db.update("slot_bookings", ContentValues().apply { put("done", 1) },
-                "account_id = ? AND slot_at <= ? AND done = 0", arrayOf(id.toString(), now.toString()))
+            // A blank task keeps the account's current one, so the entry still carries that title.
+            val rowTask = if (t.isNotBlank()) t else newTitle.ifBlank { a.displayTitle }
+            val histId = addHistory(id, now, rowTask, "CHECK_IN")
             val updated = a.copy(
                 lastTask = if (t.isNotEmpty()) newDetails else a.lastTask,
                 taskTitle = if (t.isNotEmpty()) newTitle else a.taskTitle,
@@ -1479,22 +1210,9 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
         val db = helper.writableDatabase
         db.beginTransaction()
         try {
-            // A thread that this very check-in created, and nothing else uses, goes away with it.
-            var undoThread: Long? = null
-            var undoTs = 0L
-            db.rawQuery("SELECT thread_id, ts FROM history WHERE id = ?", arrayOf(a.undoHistId.toString())).use { c ->
-                if (c.moveToFirst()) { if (!c.isNull(0)) undoThread = c.getLong(0); undoTs = c.getLong(1) }
-            }
             db.delete("history", "id = ?", arrayOf(a.undoHistId.toString()))
             db.delete("pick_events", "hist_id = ?", arrayOf(a.undoHistId.toString()))
             db.delete("window_ratings", "hist_id = ?", arrayOf(a.undoHistId.toString()))
-            undoThread?.let { tid ->
-                val left = db.rawQuery("SELECT COUNT(*) FROM history WHERE thread_id = ?", arrayOf(tid.toString())).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
-                }
-                val t = threadsAll().firstOrNull { it.id == tid }
-                if (left == 0 && t != null && t.status == ThreadStatus.ACTIVE && t.createdAt == undoTs) deleteThread(tid)
-            }
             val reverted = a.copy(
                 lastTask = a.prevTask,
                 taskTitle = a.prevTaskTitle,

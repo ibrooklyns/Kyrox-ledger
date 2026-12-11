@@ -25,7 +25,7 @@ class LedgerSearchTest {
         entry(3, 1, now - 3 * HOUR_MS, "")
     )
 
-    private fun run(q: String) = searchTasks(q, accounts, emptyList(), GroupSort.MANUAL, log, emptyList(), now)
+    private fun run(q: String) = searchTasks(q, accounts, emptyList(), GroupSort.MANUAL, log, now)
 
     @Test fun blankQueryGivesNothing() {
         assertTrue(run("").isEmpty())

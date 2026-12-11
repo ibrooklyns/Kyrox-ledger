@@ -40,14 +40,13 @@ fun ActivitySheet(
     groups: List<GroupInfo>,
     groupSort: GroupSort,
     history: List<HistoryEntry>,
-    threads: List<WorkThread>,
     now: Long,
     push: (Sheet) -> Unit,
     onDismiss: () -> Unit
 ) {
     val p = LocalPalette.current
-    val activity = remember(accounts, groups, groupSort, history, threads, accountId, firstTs, now / MINUTE_MS) {
-        findLedgerActivity(accounts, groups, groupSort, history, threads, accountId, firstTs, now)
+    val activity = remember(accounts, groups, groupSort, history, accountId, firstTs, now / MINUTE_MS) {
+        findLedgerActivity(accounts, groups, groupSort, history, accountId, firstTs, now)
     }
     // The run vanished (history cleared or edited while open): nothing to show, so close.
     if (activity == null) {

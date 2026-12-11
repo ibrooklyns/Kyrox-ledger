@@ -79,7 +79,6 @@
         </receiver>
 
         <receiver android:name=".RenewalReceiver" android:exported="false" />
-        <receiver android:name=".BookingReceiver" android:exported="false" />
 
         <receiver
             android:name=".DormantReceiver"

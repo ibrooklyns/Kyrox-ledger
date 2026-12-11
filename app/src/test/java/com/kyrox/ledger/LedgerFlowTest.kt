@@ -12,12 +12,12 @@ class LedgerFlowTest {
     @Test fun chainsThreadRowsAndCollapsesConsecutiveSameAccount() {
         val project = ledgerFlowProjects(listOf(a1, a2, other), listOf(GroupInfo("Project"), GroupInfo("Elsewhere")), GroupSort.MANUAL).first()
         val rows = listOf(
-            HistoryEntry(1, 1, 1_000L, "Build feature", threadId = 7),
-            HistoryEntry(2, 1, 2_000L, "Build feature", threadId = 7),
-            HistoryEntry(3, 2, 3_000L, "Build feature", threadId = 7),
-            HistoryEntry(4, 3, 4_000L, "Build feature", threadId = 7),
-            HistoryEntry(5, 1, 5_000L, "Ignored relay", threadId = 7, kind = "THREAD_RELAY"),
-            HistoryEntry(6, 1, 6_000L, "Ignored continue", threadId = 7, kind = "THREAD_CONTINUE")
+            HistoryEntry(1, 1, 1_000L, "Build feature"),
+            HistoryEntry(2, 1, 2_000L, "Build feature"),
+            HistoryEntry(3, 2, 3_000L, "Build feature"),
+            HistoryEntry(4, 3, 4_000L, "Build feature"),
+            HistoryEntry(5, 1, 5_000L, "Ignored handoff", kind = "THREAD_HANDOFF"),
+            HistoryEntry(6, 1, 6_000L, "Ignored continue", kind = "THREAD_CONTINUE")
         )
         val tasks = buildLedgerFlowTasks(project, listOf(a1, a2, other), rows, now = 10_000L)
         assertEquals(1, tasks.size)
@@ -40,19 +40,6 @@ class LedgerFlowTest {
         assertEquals(listOf(1L, 2L), tasks.single().cards.map { it.accountId })
     }
 
-
-    @Test fun threadRowsMergeWithLegacyRowsByNormalizedProjectTitleAndPreferThreadTitle() {
-        val project = ledgerFlowProjects(listOf(a1, a2), listOf(GroupInfo("Project")), GroupSort.MANUAL).first()
-        val thread = WorkThread(id = 7, title = "Write the tests", createdAt = 1L, updatedAt = 2L)
-        val rows = listOf(
-            HistoryEntry(1, 1, 1_000L, "Write   the tests", threadId = 7),
-            HistoryEntry(2, 2, 2_000L, " write the TESTS ")
-        )
-        val tasks = buildLedgerFlowTasks(project, listOf(a1, a2), rows, listOf(thread), now = 10_000L)
-        assertEquals(1, tasks.size)
-        assertEquals("Write the tests", tasks.single().title)
-        assertEquals(listOf(1L, 2L), tasks.single().cards.map { it.accountId })
-    }
 
     @Test fun liveStatusOnlyAppliesWhenAccountLatestTaskMatchesFlowTask() {
         val account = a1.copy(taskTitle = "  Build   Feature ", lastTask = "details")
@@ -121,7 +108,7 @@ class LedgerFlowTest {
 
     @Test fun nonCheckInRowsStayOutOfTheFlow() {
         val project = ledgerFlowProjects(listOf(a1), listOf(GroupInfo("Project")), GroupSort.MANUAL).first()
-        val rows = listOf(HistoryEntry(1, 1, 1_000L, "", kind = "THREAD_RELAY"))
+        val rows = listOf(HistoryEntry(1, 1, 1_000L, "", kind = "THREAD_HANDOFF"))
         assertTrue(buildLedgerFlowTasks(project, listOf(a1), rows, now = 10_000L).isEmpty())
     }
 
@@ -129,24 +116,24 @@ class LedgerFlowTest {
         val accounts = listOf(a1, a2, other)
         val groups = listOf(GroupInfo("Project"), GroupInfo("Elsewhere"))
         val rows = listOf(
-            HistoryEntry(1, 1, 1_000L, "Build feature", threadId = 7),
-            HistoryEntry(2, 1, 2_000L, "Build feature", threadId = 7),
-            HistoryEntry(3, 2, 3_000L, "Build feature", threadId = 7)
+            HistoryEntry(1, 1, 1_000L, "Build feature"),
+            HistoryEntry(2, 1, 2_000L, "Build feature"),
+            HistoryEntry(3, 2, 3_000L, "Build feature")
         )
-        val first = findLedgerActivity(accounts, groups, GroupSort.MANUAL, rows, emptyList(), 1, 1_000L, 10_000L)!!
+        val first = findLedgerActivity(accounts, groups, GroupSort.MANUAL, rows, 1, 1_000L, 10_000L)!!
         assertEquals(0, first.index)
         assertEquals(2, first.card.entries.size)
         assertEquals(2L, first.next?.accountId)
         assertTrue(first.previous == null)
         assertEquals(FlowCardKind.HIT_LIMIT, ledgerFlowCardState(first.task, first.index, a1, 10_000L).kind)
-        val second = findLedgerActivity(accounts, groups, GroupSort.MANUAL, rows, emptyList(), 2, 3_000L, 10_000L)!!
+        val second = findLedgerActivity(accounts, groups, GroupSort.MANUAL, rows, 2, 3_000L, 10_000L)!!
         assertEquals(1L, second.previous?.accountId)
         assertEquals(FlowCardKind.DONE, ledgerFlowCardState(second.task, second.index, a2, 10_000L).kind)
     }
 
     @Test fun activityLookupReturnsNullForUnknownRun() {
         val rows = listOf(HistoryEntry(1, 1, 1_000L, "Build feature"))
-        assertTrue(findLedgerActivity(listOf(a1), listOf(GroupInfo("Project")), GroupSort.MANUAL, rows, emptyList(), 1, 999L, 10_000L) == null)
-        assertTrue(findLedgerActivity(listOf(a1), listOf(GroupInfo("Project")), GroupSort.MANUAL, rows, emptyList(), 99, 1_000L, 10_000L) == null)
+        assertTrue(findLedgerActivity(listOf(a1), listOf(GroupInfo("Project")), GroupSort.MANUAL, rows, 1, 999L, 10_000L) == null)
+        assertTrue(findLedgerActivity(listOf(a1), listOf(GroupInfo("Project")), GroupSort.MANUAL, rows, 99, 1_000L, 10_000L) == null)
     }
 }

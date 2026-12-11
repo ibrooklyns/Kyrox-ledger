@@ -9,7 +9,7 @@ class HandoffTest {
         fun row(id: Long, acc: Long, ts: Long, via: String?, kind: String? = null) = HistoryEntry(id, acc, ts, "t", kind = kind, via = via)
         val h = listOf(
             row(1, 1, 100, HistoryVia.PASSED), row(2, 2, 100, HistoryVia.PASSED), row(3, 2, 200, HistoryVia.CARD),
-            row(4, 3, 100, HistoryVia.CARD), row(5, 3, 300, HistoryVia.PASSED, kind = "THREAD_RELAY")
+            row(4, 3, 100, HistoryVia.CARD), row(5, 3, 300, HistoryVia.PASSED, kind = "THREAD_HANDOFF")
         )
         assertEquals(setOf(1L), passedInAccountIds(h))
     }

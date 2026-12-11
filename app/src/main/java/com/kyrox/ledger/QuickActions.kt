@@ -58,7 +58,6 @@ object QuickActions {
                 target.id, null, now, checkInMinutes(target, prefs.cycleMinutes, prefs.providerWindows), PickKind.UP_NEXT
             ) ?: return Outcome.Failed
             ReminderScheduler.sync(context, updated)
-            BookingScheduler.syncAll(context)
             NotificationManagerCompat.from(context).cancel(NotificationHelper.notifId(updated.id))
             Outcome.Done(updated)
         } catch (_: Exception) {

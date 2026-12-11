@@ -388,27 +388,6 @@ const val STATE_LAST_EXPANDED = "last_expanded_account"
 /** Persisted UI state: the account card that was expanded last (null = none). */
 data class ExpandedState(val accountId: Long? = null)
 
-enum class ThreadStatus { ACTIVE, WAITING, PLANNED, DONE }
-
-data class WorkThread(
-    val id: Long,
-    val title: String,
-    val status: ThreadStatus = ThreadStatus.ACTIVE,
-    val priority: Int = 2,
-    val due: Long? = null,
-    val preferredProvider: Provider? = null,
-    val nextStep: String = "",
-    val createdAt: Long,
-    val updatedAt: Long,
-    /** Who made the plan: [ThreadSource.CHECK_IN], [ThreadSource.MANUAL], or blank for plans from before this was tracked. */
-    val source: String = "",
-    val briefGoal: String = "",
-    val briefDecisions: String = "",
-    val briefState: String = "",
-    val briefAt: Long = 0L,
-    val needs: Skill? = null
-)
-
 enum class Skill(val label: String) {
     CODE("Code"), WRITE("Write"), RESEARCH("Research"), MEDIA("Media"), ANALYSIS("Analysis");
 
@@ -426,50 +405,11 @@ fun skillsFromCsv(value: String?): Set<Skill> = value.orEmpty()
 fun skillsToCsv(skills: Set<Skill>): String =
     Skill.entries.filter { it in skills }.joinToString(",") { it.name }
 
-const val BRIEF_FIELD_MAX = 600
-const val CHECKPOINT_MAX = 6000
-const val CHECKPOINT_LIMIT = 20
-
-data class Checkpoint(
-    val id: Long,
-    val threadId: Long,
-    val accountId: Long?,
-    val provider: Provider,
-    val ts: Long,
-    val text: String,
-    val source: String = CheckpointSource.MANUAL
-)
-
-object CheckpointSource {
-    const val MANUAL = "MANUAL"
-    const val SHARED = "SHARED"
-}
-
-fun newestCheckpointsPerThread(checkpoints: List<Checkpoint>, limit: Int = CHECKPOINT_LIMIT): List<Checkpoint> =
-    checkpoints.groupBy { it.threadId }.values
-        .flatMap { rows -> rows.sortedWith(compareByDescending<Checkpoint> { it.ts }.thenByDescending { it.id }).take(limit.coerceAtLeast(0)) }
-
-data class SlotBooking(
-    val id: Long,
-    val threadId: Long,
-    val accountId: Long,
-    val slotAt: Long,
-    val createdAt: Long,
-    val done: Boolean = false
-)
-
-/** How a plan came to exist. Only check-in plans are removed by "Clear all history". */
-object ThreadSource {
-    const val CHECK_IN = "CHECK_IN"
-    const val MANUAL = "MANUAL"
-}
-
 data class HistoryEntry(
     val id: Long,
     val accountId: Long,
     val ts: Long,
     val task: String,
-    val threadId: Long? = null,
     val kind: String? = null,
     val pinned: Boolean = false,
     /** How a check-in came about (see [HistoryVia]); null for older rows and non-check-in rows. */

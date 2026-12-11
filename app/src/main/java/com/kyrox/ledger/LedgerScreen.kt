@@ -72,7 +72,6 @@ fun LedgerScreen(
     accounts: List<Account>,
     groups: List<GroupInfo>,
     history: List<HistoryEntry>,
-    threads: List<WorkThread>,
     now: Long,
     groupSort: GroupSort = GroupSort.MANUAL,
     onOpenAccount: (Long) -> Unit,
@@ -105,8 +104,8 @@ fun LedgerScreen(
             onClearAccountFocus()
         }
     }
-    val hits = remember(searchQuery, accounts, groups, groupSort, history, threads, now / MINUTE_MS) {
-        searchTasks(searchQuery, accounts, groups, groupSort, history, threads, now)
+    val hits = remember(searchQuery, accounts, groups, groupSort, history, now / MINUTE_MS) {
+        searchTasks(searchQuery, accounts, groups, groupSort, history, now)
     }
     fun saveRecent(q: String) {
         prefs.addRecentSearch(q)
@@ -130,9 +129,9 @@ fun LedgerScreen(
     // main thread on every entry to this tab, which froze the nav pill mid-slide. It now runs off the main thread;
     // null means "first result not ready yet" (one or two frames), and later updates keep the previous list
     // on screen until the new one is ready, so nothing flashes.
-    val sections by produceState<List<Pair<LedgerFlowProject, List<LedgerFlowTask>>>?>(null, shown, accounts, history, threads, now) {
+    val sections by produceState<List<Pair<LedgerFlowProject, List<LedgerFlowTask>>>?>(null, shown, accounts, history, now) {
         value = withContext(Dispatchers.Default) {
-            shown.map { it to buildLedgerFlowTasks(it, accounts, history, threads, now) }
+            shown.map { it to buildLedgerFlowTasks(it, accounts, history, now) }
         }
     }
     val clearFocusTap = Modifier.pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }

@@ -126,9 +126,6 @@ fun ContentLayer(vm: MainViewModel) {
     val p = LocalPalette.current
     val accounts by vm.accounts.collectAsState()
     val history by vm.history.collectAsState()
-    val threads by vm.threads.collectAsState()
-    val checkpoints by vm.checkpoints.collectAsState()
-    val bookings by vm.bookings.collectAsState()
     val loaded by vm.loaded.collectAsState()
     val theme by vm.theme.collectAsState()
     val sort by vm.sort.collectAsState()
@@ -311,7 +308,6 @@ fun ContentLayer(vm: MainViewModel) {
                                 accounts = accounts,
                                 groups = groups,
                                 history = history,
-                                threads = threads,
                                 now = now,
                                 groupSort = groupSort,
                                 onOpenAccount = { vm.push(Sheet.Detail(it)) },
@@ -368,7 +364,6 @@ fun OverlayLayer(vm: MainViewModel) {
     val p = LocalPalette.current
     val accounts by vm.accounts.collectAsState()
     val history by vm.history.collectAsState()
-    val threads by vm.threads.collectAsState()
     val cycle by vm.cycleMinutes.collectAsState()
     val tab by vm.tab.collectAsState()
     val groups by vm.groups.collectAsState()
@@ -440,10 +435,10 @@ fun OverlayLayer(vm: MainViewModel) {
                     is Sheet.Editor -> EditorSheet(sheet.id, accounts, vm, pop)
                     is Sheet.CheckIn -> CheckInSheet(sheet.id, accounts, history, cycle, vm, pop)
                     is Sheet.Time -> TimeSheet(sheet.id, accounts, vm, pop)
-                    is Sheet.Handoff -> HandoffSheet(sheet.id, accounts, now, cycle, pickEvents, vm, pop, sheet.preferredTargetId, threads, history, groups, groupSort)
+                    is Sheet.Handoff -> HandoffSheet(sheet.id, accounts, now, cycle, pickEvents, vm, pop, sheet.preferredTargetId, history, groups, groupSort)
                     is Sheet.HandoffPath -> HandoffPathDialog(sheet.id, accounts, history, now, pop)
                     is Sheet.Activity -> ActivitySheet(
-                        sheet.accountId, sheet.firstTs, accounts, groups, groupSort, history, threads, now,
+                        sheet.accountId, sheet.firstTs, accounts, groups, groupSort, history, now,
                         { vm.push(it) }, pop
                     )
                     is Sheet.PromptEditor -> PromptEditorSheet(sheet.id, sheet.prefill, vm, pop)

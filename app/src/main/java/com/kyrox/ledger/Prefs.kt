@@ -243,17 +243,6 @@ class Prefs(context: Context) {
         get() = sp.getLong("dormant_last_notified_day", -1L)
         set(value) { sp.edit().putLong("dormant_last_notified_day", value).apply() }
 
-    /** Per-thread ready notification reminder opt-in; default off. Stored as a stable sorted ID list. */
-    fun threadReminderEnabled(threadId: Long): Boolean = threadId in threadReminderIds
-
-    var threadReminderIds: Set<Long>
-        get() = (sp.getString("thread_reminder_ids", "") ?: "").lines().mapNotNull { it.toLongOrNull() }.toSet()
-        set(value) { sp.edit().putString("thread_reminder_ids", value.sorted().joinToString("\n")).apply() }
-
-    fun setThreadReminder(threadId: Long, enabled: Boolean) {
-        threadReminderIds = if (enabled) threadReminderIds + threadId else threadReminderIds - threadId
-    }
-
     var fontScale: Float
         get() = sp.getFloat("font_scale", 1f).coerceIn(0.85f, 1.3f)
         set(value) { sp.edit().putFloat("font_scale", value.coerceIn(0.85f, 1.3f)).apply() }
@@ -354,7 +343,8 @@ class Prefs(context: Context) {
         get() = BackupParts(
             sp.getBoolean("backup_accounts", true),
             sp.getBoolean("backup_history", true),
-            sp.getBoolean("backup_projects", sp.getBoolean("include_projects", true) // legacy key: the old "include Projects" choice)
+            // legacy key: the old "include Projects" choice
+            sp.getBoolean("backup_projects", sp.getBoolean("include_projects", true))
         ).let { if (it.any) it else BackupParts() }
         set(value) {
             sp.edit().putBoolean("backup_accounts", value.accounts)
