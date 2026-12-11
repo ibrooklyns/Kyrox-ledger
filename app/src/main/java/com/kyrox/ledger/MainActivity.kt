@@ -231,8 +231,17 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    override fun onPause() {
+        // Recents, another app, screen off: stop competing with the system for the GPU.
+        BlurActivity.paused = true
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        BlurActivity.paused = false
+        BlurActivity.poke()
+        BlurActivity.wake()
         // Pulls in check-ins made from the notification and re-arms alarms.
         vm.reload()
         AppLock.onForegrounded()

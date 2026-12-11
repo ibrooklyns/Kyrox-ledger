@@ -111,14 +111,25 @@ class GlassLensView(context: Context) : View(context) {
         setWillNotDraw(false)
     }
 
+    /** > 0 for the nav bar's lens: one slow refresh while idle. Dialog lenses leave it 0 and freeze when idle. */
+    var idleTickMs: Long = 0L
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        BlurActivity.register(this)
         BlurActivity.poke()
+        BlurActivity.wake()
+    }
+
+    override fun onDetachedFromWindow() {
+        BlurActivity.unregister(this)
+        node = null
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
         // Keep following whatever scrolls behind the bar and whatever the pill springs do.
-        BlurActivity.next(this)
+        BlurActivity.next(this, idleTickMs)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val src = BlurSource.view ?: return
         val g = geom?.invoke() ?: return

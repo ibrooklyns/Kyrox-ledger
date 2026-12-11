@@ -186,7 +186,7 @@ fun ContentLayer(vm: MainViewModel) {
         NavAutoHideConnection(with(hideDensity) { NavAutoHide.Distance.toPx() })
     }
     // Always start a tab, and always turn the feature off, with the bar showing.
-    LaunchedEffect(tab, hideActive) { NavAutoHide.offset = 0f }
+    LaunchedEffect(tab, hideActive) { NavAutoHide.offset = 0f; BlurActivity.poke() }
 
     // Back from any other tab returns to Accounts (the home tab); only Accounts lets back close the app.
     BackHandler(enabled = tab != MainTab.ACCOUNTS && sheets.isEmpty()) { vm.selectTab(MainTab.ACCOUNTS) }
@@ -673,6 +673,7 @@ private fun GlassTabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier
                         update = { v ->
                             v.geom = lensGeom
                             v.tint = lensTint
+                            v.idleTickMs = BlurActivity.NAV_SAFETY_MS
                         }
                     )
                 }
