@@ -43,14 +43,6 @@ enum class SettingsIconKind(val viewport: Float, val parts: List<Part>) {
     Automation(256f, listOf(
             Part("M215.79,118.17a8,8,0,0,0-5-5.66L153.18,90.9l14.66-73.33a8,8,0,0,0-13.69-7l-112,120a8,8,0,0,0,3,13l57.63,21.61L88.16,238.43a8,8,0,0,0,13.69,7l112-120A8,8,0,0,0,215.79,118.17ZM109.37,214l10.47-52.38a8,8,0,0,0-5-9.06L62,132.71l84.62-90.66L136.16,94.43a8,8,0,0,0,5,9.06l52.8,19.8Z")
     )),
-    /** Relay: three linked nodes (drawn to match the Permissions outline weight) */
-    Relay(24f, listOf(
-            Part("M15 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z", stroke = true, width = 1.5f),
-            Part("M3 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z", stroke = true, width = 1.5f),
-            Part("M15 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z", stroke = true, width = 1.5f),
-            Part("M8.7 10.5L15.3 6.5", stroke = true, width = 1.5f),
-            Part("M8.7 13.5L15.3 17.5", stroke = true, width = 1.5f)
-    )),
     /** Permissions: key (drawn to match the Ionicons outline weight) */
     Permissions(24f, listOf(
             Part("M4 15a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z", stroke = true, width = 1.5f),

@@ -110,7 +110,7 @@ class AutoBackupReceiver : BroadcastReceiver() {
                 val password = AutoBackupPassword.read(app) ?: return@launch
                 try {
                     val now = System.currentTimeMillis()
-                    val bytes = LedgerBackup.build(LedgerRepository.get(app).snapshot(includeProjects = prefs.includeProjects), now, password)
+                    val bytes = LedgerBackup.build(LedgerRepository.get(app).snapshot(parts = prefs.backupParts), now, password)
                     val dir = File(app.filesDir, "automatic_backups")
                     if (!dir.exists() && !dir.mkdirs()) throw java.io.IOException("Cannot create backup folder")
                     val target = File(dir, "ledger-auto-${java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date(now))}.ledgerbak")

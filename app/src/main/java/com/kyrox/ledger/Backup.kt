@@ -20,7 +20,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 const val BACKUP_FORMAT = "ai-account-ledger-backup"
-const val BACKUP_VERSION = 1
+const val BACKUP_VERSION = 2
 
 private const val MAX_BACKUP_BYTES = 48L * 1024 * 1024
 private const val MAX_PHOTO_BYTES = 2L * 1024 * 1024
@@ -33,6 +33,24 @@ private const val NOT_A_BACKUP = "That isn't a valid backup file"
 
 class BackupAccount(val account: Account, val photoBytes: ByteArray?)
 
+/**
+ * Which parts a backup holds. Accounts = profiles, groups, models, power ratings and cooling (reset)
+ * times. History = every check-in/task, the activity log and work threads. Projects = projects and tasks.
+ */
+data class BackupParts(val accounts: Boolean = true, val history: Boolean = true, val projects: Boolean = true) {
+    val any: Boolean get() = accounts || history || projects
+    val all: Boolean get() = accounts && history && projects
+    fun names(): List<String> = listOfNotNull(
+        "Accounts".takeIf { accounts }, "History".takeIf { history }, "Projects".takeIf { projects }
+    )
+}
+
+/** The "last task with title" of one account, stored with History so a History-only restore keeps it. */
+data class AccountLastTask(
+    val accountId: Long, val lastTask: String, val taskTitle: String,
+    val lastCheckIn: Long, val currentCheckInId: Long
+)
+
 /** A backup file that has been read and fully checked, ready to be restored. */
 class BackupData(
     val createdAt: Long,
@@ -44,11 +62,14 @@ class BackupData(
     val threads: List<WorkThread> = emptyList(),
     val checkpoints: List<Checkpoint> = emptyList(),
     val bookings: List<SlotBooking> = emptyList(),
-    val projectsJson: String? = null
+    val projectsJson: String? = null,
+    val ratings: List<WindowRating> = emptyList(),
+    val lastTasks: List<AccountLastTask> = emptyList(),
+    val parts: BackupParts = BackupParts()
 )
 
 /** What the restore confirmation shows before anything is replaced. */
-data class RestorePreview(val accounts: Int, val history: Int, val createdAt: Long)
+data class RestorePreview(val accounts: Int, val history: Int, val createdAt: Long, val parts: BackupParts = BackupParts())
 
 /**
  * Backup = one JSON file with accounts (profile pictures included), history, groups, model list,
@@ -146,9 +167,15 @@ object LedgerBackup {
         root.put("format", BACKUP_FORMAT)
         root.put("version", BACKUP_VERSION)
         root.put("createdAt", now)
+        val parts = s.parts
+        root.put("parts", JSONArray().apply {
+            if (parts.accounts) put("accounts")
+            if (parts.history) put("history")
+            if (parts.projects) put("projects")
+        })
 
         val accounts = JSONArray()
-        for (a in s.accounts) {
+        for (a in if (parts.accounts) s.accounts else emptyList()) {
             val o = JSONObject()
             o.put("id", a.id)
             o.put("name", a.name)
@@ -187,8 +214,26 @@ object LedgerBackup {
         }
         root.put("accounts", accounts)
 
+        // Power ratings belong to the Accounts part.
+        val ratings = JSONArray()
+        if (parts.accounts) for (r in s.ratings) ratings.put(
+            JSONObject().put("accountId", r.accountId).put("histId", r.histId).put("ts", r.ts)
+                .put("lasted", r.lasted ?: JSONObject.NULL).put("outcome", r.outcome ?: JSONObject.NULL)
+                .put("understood", r.understood ?: JSONObject.NULL).put("context", r.context ?: JSONObject.NULL)
+                .put("speed", r.speed ?: JSONObject.NULL)
+        )
+        root.put("ratings", ratings)
+
+        // The last task (and its title) of each account is kept with History as well.
+        val lastTasks = JSONArray()
+        if (parts.history) for (a in s.accounts) lastTasks.put(
+            JSONObject().put("id", a.id).put("lastTask", a.lastTask).put("taskTitle", a.taskTitle)
+                .put("lastCheckIn", a.lastCheckIn).put("currentCheckInId", a.currentCheckInId)
+        )
+        root.put("lastTasks", lastTasks)
+
         val history = JSONArray()
-        for (h in s.history) {
+        for (h in if (parts.history) s.history else emptyList()) {
             history.put(
                 JSONObject().put("id", h.id).put("accountId", h.accountId)
                     .put("ts", h.ts).put("task", h.task)
@@ -199,7 +244,7 @@ object LedgerBackup {
         }
         root.put("history", history)
         val threads = JSONArray()
-        for (t in s.threads) threads.put(JSONObject().put("id", t.id).put("title", t.title)
+        for (t in if (parts.history) s.threads else emptyList()) threads.put(JSONObject().put("id", t.id).put("title", t.title)
             .put("status", t.status.name).put("priority", t.priority)
             .put("due", t.due ?: JSONObject.NULL).put("preferredProvider", t.preferredProvider?.name ?: JSONObject.NULL)
             .put("nextStep", t.nextStep).put("createdAt", t.createdAt).put("updatedAt", t.updatedAt)
@@ -209,27 +254,27 @@ object LedgerBackup {
         root.put("threads", threads)
 
         val checkpoints = JSONArray()
-        for (c in s.checkpoints) checkpoints.put(JSONObject().put("id", c.id).put("threadId", c.threadId)
+        for (c in if (parts.history) s.checkpoints else emptyList()) checkpoints.put(JSONObject().put("id", c.id).put("threadId", c.threadId)
             .put("accountId", c.accountId ?: JSONObject.NULL).put("provider", c.provider.name)
             .put("ts", c.ts).put("text", c.text).put("source", c.source))
         root.put("checkpoints", checkpoints)
 
         val bookings = JSONArray()
-        for (b in s.bookings) bookings.put(JSONObject().put("id", b.id).put("threadId", b.threadId)
+        for (b in if (parts.history) s.bookings else emptyList()) bookings.put(JSONObject().put("id", b.id).put("threadId", b.threadId)
             .put("accountId", b.accountId).put("slotAt", b.slotAt).put("createdAt", b.createdAt).put("done", b.done))
         root.put("bookings", bookings)
 
         val groups = JSONArray()
-        for (g in s.groups) groups.put(JSONObject().put("name", g.name).put("description", g.description))
+        for (g in if (parts.accounts) s.groups else emptyList()) groups.put(JSONObject().put("name", g.name).put("description", g.description))
         root.put("groups", groups)
 
         val models = JSONArray()
-        for (m in s.models) models.put(m)
+        if (parts.accounts) for (m in s.models) models.put(m)
         root.put("models", models)
 
-        s.lastExpanded?.let { root.put("lastExpanded", it) }
+        if (parts.accounts) s.lastExpanded?.let { root.put("lastExpanded", it) }
         // Optional for backwards compatibility: older backups omit Projects entirely.
-        s.projectsJson?.let { root.put("projects_json", it.ifBlank { "[]" }) }
+        if (parts.projects) s.projectsJson?.let { root.put("projects_json", it.ifBlank { "[]" }) }
         return root.toString()
     }
 
@@ -256,9 +301,16 @@ object LedgerBackup {
         if (version > BACKUP_VERSION) throw BackupException("This backup was made by a newer version of the app")
 
         try {
+            // Version 1 files have no "parts": they hold accounts and history, and projects only if present.
+            val hasProjects = root.has("projects_json") && !root.isNull("projects_json")
+            val partsArr = root.optJSONArray("parts")
+            val declared = if (partsArr != null) {
+                val names = (0 until partsArr.length()).map { partsArr.optString(it) }.toSet()
+                BackupParts("accounts" in names, "history" in names, "projects" in names)
+            } else BackupParts(true, true, hasProjects)
             val accounts = ArrayList<BackupAccount>()
             val accountIds = HashSet<Long>()
-            val accArr = root.getJSONArray("accounts")
+            val accArr = if (declared.accounts) root.getJSONArray("accounts") else JSONArray()
             for (i in 0 until accArr.length()) {
                 val o = accArr.getJSONObject(i)
                 val id = o.getLong("id")
@@ -309,7 +361,7 @@ object LedgerBackup {
 
             val history = ArrayList<HistoryEntry>()
             val historyIds = HashSet<Long>()
-            val hisArr = root.getJSONArray("history")
+            val hisArr = if (declared.history) root.getJSONArray("history") else JSONArray()
             for (i in 0 until hisArr.length()) {
                 val o = hisArr.getJSONObject(i)
                 val id = o.getLong("id")
@@ -324,6 +376,7 @@ object LedgerBackup {
 
             // A backup from before check-ins had a pointer (or with a stale one): the account's newest check-in.
             for (i in accounts.indices) {
+                if (!declared.history) break
                 val acc = accounts[i].account
                 if (acc.currentCheckInId in historyIds) continue
                 val newest = history
@@ -376,7 +429,7 @@ object LedgerBackup {
                     val threadId = o.optLong("threadId")
                     val accountId = o.opt("accountId").takeUnless { it == JSONObject.NULL }?.let { o.optLong("accountId") }
                     if (id <= 0L || !checkpointIds.add(id) || threadId !in threadIds ||
-                        (accountId != null && accountId !in accountIds)) throw BackupException(NOT_A_BACKUP)
+                        (declared.accounts && accountId != null && accountId !in accountIds)) throw BackupException(NOT_A_BACKUP)
                     checkpoints += Checkpoint(id, threadId, accountId,
                         Provider.fromDb(o.optString("provider", "")), o.optLong("ts"),
                         o.optString("text").takeLast(CHECKPOINT_MAX), o.optString("source", CheckpointSource.MANUAL))
@@ -390,10 +443,31 @@ object LedgerBackup {
                     val id = o.optLong("id")
                     val threadId = o.optLong("threadId")
                     val accountId = o.optLong("accountId")
-                    if (id <= 0L || !bookingIds.add(id) || threadId !in threadIds || accountId !in accountIds) {
+                    if (id <= 0L || !bookingIds.add(id) || threadId !in threadIds || (declared.accounts && accountId !in accountIds)) {
                         throw BackupException(NOT_A_BACKUP)
                     }
                     bookings += SlotBooking(id, threadId, accountId, o.optLong("slotAt"), o.optLong("createdAt"), o.optBoolean("done", false))
+                }
+            }
+            val ratings = ArrayList<WindowRating>()
+            root.optJSONArray("ratings")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val accountId = o.optLong("accountId")
+                    if (accountId !in accountIds) continue
+                    fun n(k: String): Int? = if (o.has(k) && !o.isNull(k)) o.optInt(k) else null
+                    ratings += WindowRating(accountId, o.optLong("histId"), o.optLong("ts"),
+                        n("lasted"), n("outcome"), n("understood"), n("context"), n("speed"))
+                }
+            }
+            val lastTasks = ArrayList<AccountLastTask>()
+            if (declared.history) root.optJSONArray("lastTasks")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optLong("id")
+                    if (id <= 0L) continue
+                    lastTasks += AccountLastTask(id, o.optString("lastTask", ""), o.optString("taskTitle", ""),
+                        o.optLong("lastCheckIn", 0L), o.optLong("currentCheckInId", 0L))
                 }
             }
             val projectsJson = if (root.has("projects_json") && !root.isNull("projects_json")) {
@@ -403,7 +477,8 @@ object LedgerBackup {
                 JSONArray(rawProjects)
                 rawProjects
             } else null
-            return BackupData(root.optLong("createdAt", 0L), accounts, history, groups, models, lastExpanded, threads, checkpoints, bookings, projectsJson)
+            return BackupData(root.optLong("createdAt", 0L), accounts, history, groups, models, lastExpanded, threads, checkpoints, bookings, projectsJson,
+                ratings, lastTasks, declared.copy(projects = declared.projects && projectsJson != null))
         } catch (e: BackupException) {
             throw e
         } catch (e: Exception) {

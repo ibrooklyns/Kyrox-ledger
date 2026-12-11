@@ -154,16 +154,6 @@ class Prefs(context: Context) {
         get() = ProviderWindows.parse(sp.getString("provider_windows", "") ?: "")
         set(value) { sp.edit().putString("provider_windows", ProviderWindows.serialize(value)).apply() }
 
-    /** Shared text can be captured as a checkpoint. Enabled by default. */
-    var saveSharedText: Boolean
-        get() = sp.getBoolean("relay_save_shared_text", true)
-        set(value) { sp.edit().putBoolean("relay_save_shared_text", value).apply() }
-
-    var relayLength: RelayLength
-        get() = runCatching { RelayLength.valueOf(sp.getString("relay_prompt_length", "FULL") ?: "FULL") }
-            .getOrDefault(RelayLength.FULL)
-        set(value) { sp.edit().putString("relay_prompt_length", value.name).apply() }
-
     /** Optional token-protected automation hook. Disabled on fresh installs. */
     var hookEnabled: Boolean
         get() = sp.getBoolean("hook_enabled", false)
@@ -356,20 +346,26 @@ class Prefs(context: Context) {
         get() = sp.getString("auto_backup_password", "") ?: ""
         set(value) { sp.edit().putString("auto_backup_password", value).apply() }
 
-    /** Include Projects in CSV exports and encrypted manual/automatic backups. Default is on. */
-    var includeProjects: Boolean
-        get() = sp.getBoolean("include_projects", true)
-        set(value) { sp.edit().putBoolean("include_projects", value).apply() }
-
-    /** Export accounts with last activity and the reset time as it was at export. */
-    var exportExtras: Boolean
-        get() = sp.getBoolean("export_extras", true)
-        set(value) { sp.edit().putBoolean("export_extras", value).apply() }
+    /**
+     * What encrypted backups hold (manual, automatic and Google Drive): Accounts, History, Projects.
+     * Projects starts from the old "include projects" choice; if nothing is ticked, everything is used.
+     */
+    var backupParts: BackupParts
+        get() = BackupParts(
+            sp.getBoolean("backup_accounts", true),
+            sp.getBoolean("backup_history", true),
+            sp.getBoolean("backup_projects", sp.getBoolean("include_projects", true) // legacy key: the old "include Projects" choice)
+        ).let { if (it.any) it else BackupParts() }
+        set(value) {
+            sp.edit().putBoolean("backup_accounts", value.accounts)
+                .putBoolean("backup_history", value.history)
+                .putBoolean("backup_projects", value.projects).apply()
+        }
 
     /**
      * LogoKit API key. Empty by default and never pre-filled: with no key the app shows letter badges
      * and makes no network request. Kept in the app's private storage (backups are off, and the key is
-     * never written into CSV exports or ledger backups).
+     * never written into ledger backups).
      */
     var logoKitToken: String
         get() = sp.getString("logokit_token", "") ?: ""

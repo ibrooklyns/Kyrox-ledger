@@ -260,14 +260,6 @@ class MainActivity : ComponentActivity() {
 
     /** A tapped reset notification carries the account id: open that account's page. */
     private fun handleIntent(intent: Intent?) {
-        val shared = if (intent?.action == Intent.ACTION_SEND &&
-            (intent.type == "text/plain" || intent.type == null)
-        ) intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
-        if (!shared.isNullOrBlank()) {
-            vm.handleSharedText(shared)
-            intent?.removeExtra(Intent.EXTRA_TEXT)
-            intent?.action = Intent.ACTION_MAIN
-        }
         // Launcher long-press shortcuts. The action is cleared once handled so a rotation or a restore
         // from recents never repeats it (a check-in must not be recorded twice).
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0

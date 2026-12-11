@@ -90,10 +90,8 @@ sealed interface Sheet {
     data class HandoffPath(val id: Long) : Sheet
     /** One account's run on a Ledger task, opened by tapping its row. [firstTs] picks the run within the account's history. */
     data class Activity(val accountId: Long, val firstTs: Long) : Sheet
-    data object Paste : Sheet
     /** Prompt Board editor: [id] null = a new prompt, starting from [prefill] (the clipboard text). */
     data class PromptEditor(val id: Long?, val prefill: String = "") : Sheet
-    data class SaveCheckpoint(val text: String) : Sheet
     data object Filter : Sheet
     data object Sort : Sheet
     /** [name] null = create a new group, otherwise edit that group. */
@@ -1132,90 +1130,6 @@ fun TimeSheet(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Paste import
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-fun PasteSheet(vm: MainViewModel, onDismiss: () -> Unit) {
-    GlassSheet(onDismiss = onDismiss) { close ->
-        val p = LocalPalette.current
-        var text by remember { mutableStateOf("") }
-        Column(
-            Modifier
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp)
-        ) {
-            Text("Paste a list", color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "One account per line: nickname, email, then optionally the AI service " +
-                    "(Claude, ChatGPT, Gemini…) and a group. Cells copied from Excel or Google Sheets work too.",
-                color = p.faint, fontSize = 12.sp
-            )
-            Spacer(Modifier.height(12.dp))
-            IosField(
-                text, { text = it }, "Brooklyn R, name@gmail.com, Claude",
-                Modifier.fillMaxWidth(), singleLine = false, minLines = 6,
-                capitalization = KeyboardCapitalization.None
-            )
-            Spacer(Modifier.height(16.dp))
-            FilledButton(
-                "Import", { vm.importText(text); close() },
-                Modifier.fillMaxWidth(), enabled = text.contains("@")
-            )
-        }
-    }
-}
-
-@Composable
-fun SaveCheckpointSheet(text: String, vm: MainViewModel, onDismiss: () -> Unit) {
-    GlassSheet(onDismiss = onDismiss) { close ->
-        val p = LocalPalette.current
-        val threads by vm.threads.collectAsState()
-        val active = remember(threads) { threads.filter { it.status == ThreadStatus.ACTIVE || it.status == ThreadStatus.WAITING }.sortedByDescending { it.updatedAt } }
-        val safeText = remember(text) { text.takeLast(CHECKPOINT_MAX) }
-        var selectedId by remember(active) { mutableStateOf(active.firstOrNull()?.id) }
-        var makeNew by remember { mutableStateOf(active.isEmpty()) }
-        Column(
-            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp).padding(bottom = 20.dp)
-        ) {
-            Text("Save checkpoint", color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            if (text.length > CHECKPOINT_MAX) {
-                Text("Text was shortened to the last $CHECKPOINT_MAX characters.", color = p.orange, fontSize = 12.sp)
-            }
-            Text("Choose a plan", color = p.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
-            active.forEach { thread ->
-                val selected = !makeNew && selectedId == thread.id
-                Box(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(if (selected) p.cardHigh else p.card)
-                        .pressable(Role.Button) { selectedId = thread.id; makeNew = false }
-                        .padding(12.dp)
-                ) { Text(thread.title, color = p.text, fontSize = 14.sp) }
-            }
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(if (makeNew) p.cardHigh else p.card)
-                    .pressable(Role.Button) { makeNew = true }
-                    .padding(12.dp)
-            ) { Text("New plan from this text", color = p.text, fontSize = 14.sp) }
-            Text("Preview", color = p.sub, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
-            Text(safeText.take(700), color = p.text, fontSize = 12.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(14.dp))
-            FilledButton("Save checkpoint", {
-                vm.saveSharedCheckpoint(if (makeNew) null else selectedId, safeText)
-                close()
-            }, Modifier.fillMaxWidth(), enabled = makeNew || selectedId != null)
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
 // Filter (status + AI service + group combine) and Sort (one list of orders, plus Edit order)
 // ---------------------------------------------------------------------------------------------
 
@@ -2138,71 +2052,63 @@ fun SortGroupsSheet(
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Settings > Export. Tick what to save (accounts, history and/or Projects), then Export. Each
- * ticked item is its own CSV file, so the system file picker appears once per file.
+ * Picks what an encrypted backup holds. The choice is remembered and used by manual, automatic and
+ * Google Drive backups alike. [confirmLabel] is "Continue" when a backup goes on to ask for a password.
  */
 @Composable
-fun ExportDialog(
-    onExport: (accounts: Boolean, history: Boolean, projects: Boolean) -> Unit,
-    onDismiss: () -> Unit,
-    /** When set, an extra choice appears under Accounts (only while Accounts is ticked). */
-    includeExtras: Boolean = false,
-    onIncludeExtras: ((Boolean) -> Unit)? = null,
-    includeProjects: Boolean = true,
-    onIncludeProjects: ((Boolean) -> Unit)? = null
+fun BackupPartsDialog(
+    initial: BackupParts,
+    confirmLabel: String,
+    onConfirm: (BackupParts) -> Unit,
+    onDismiss: () -> Unit
 ) {
     val p = LocalPalette.current
     val haptic = rememberHaptic()
-    var accounts by remember { mutableStateOf(true) }
-    var history by remember { mutableStateOf(true) }
-    var projects by remember { mutableStateOf(true) }
+    var accounts by remember { mutableStateOf(initial.accounts) }
+    var history by remember { mutableStateOf(initial.history) }
+    var projects by remember { mutableStateOf(initial.projects) }
+    val all = accounts && history && projects
+    val any = accounts || history || projects
     GlassDialog(
         width = 320.dp,
         onDismissRequest = onDismiss,
-        title = { Text("Export", color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) },
+        title = { Text("What to back up", color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) },
         text = {
             Column {
-                Text("Choose what to save as CSV files.", color = p.sub, fontSize = 14.sp)
+                Text("Choose what goes into the backup.", color = p.sub, fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
-                val choices = buildList {
-                    add(Triple("Accounts", accounts, { accounts = !accounts }))
-                    add(Triple("History", history, { history = !history }))
-                    add(Triple("Projects", onIncludeProjects?.let { includeProjects } ?: projects, {
-                        if (onIncludeProjects != null) onIncludeProjects(!includeProjects) else projects = !projects
-                    }))
-                    if (accounts && onIncludeExtras != null) {
-                        add(Triple("Last activity", includeExtras, { onIncludeExtras(!includeExtras) }))
-                    }
-                }
-                // The rows are stacked with a gap, so the chips no longer touch each other vertically.
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    choices.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            pair.forEach { (label, checked, toggle) ->
-                                PartChip(label, checked, Modifier.weight(1f)) {
-                                    haptic(Haptic.SELECT)
-                                    toggle()
-                                }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PartChip("Accounts", accounts, Modifier.weight(1f), onDescription = "Selected", offDescription = "Not selected") {
+                            haptic(Haptic.SELECT); accounts = !accounts
+                        }
+                        PartChip("History", history, Modifier.weight(1f), onDescription = "Selected", offDescription = "Not selected") {
+                            haptic(Haptic.SELECT); history = !history
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PartChip("Projects", projects, Modifier.weight(1f), onDescription = "Selected", offDescription = "Not selected") {
+                            haptic(Haptic.SELECT); projects = !projects
+                        }
+                        PartChip("All", all, Modifier.weight(1f), onDescription = "Selected", offDescription = "Not selected") {
+                            haptic(Haptic.SELECT)
+                            val on = !all
+                            accounts = on; history = on; projects = on
                         }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Accounts — Your accounts as a CSV backup", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
-                    Text("History — Every check-in with date and task", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
-                    Text("Projects — Projects and tasks as a CSV file", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
-                    if (accounts && onIncludeExtras != null) {
-                        Text("Last activity — Adds the last task, last check-in and the reset time as it is right now", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
-                    }
+                    Text("Accounts — Profiles and photos, groups, models, power ratings and cooling (reset) times", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
+                    Text("History — Every check-in and task, each account's last task with its title, the activity log and work threads", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
+                    Text("Projects — Projects and their tasks", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
+                    Text("Restoring replaces only what the backup holds.", color = p.faint, fontSize = 11.sp, lineHeight = 14.sp)
                 }
             }
         },
         confirmButton = {
-            val any = accounts || history || (onIncludeProjects?.let { includeProjects } ?: projects)
-            TextButton(onClick = { onExport(accounts, history, onIncludeProjects?.let { includeProjects } ?: projects) }, enabled = any) {
-                Text("Export", color = if (any) p.accent else p.faint, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = { onConfirm(BackupParts(accounts, history, projects)) }, enabled = any) {
+                Text(confirmLabel, color = if (any) p.accent else p.faint, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

@@ -106,14 +106,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         io { repo.saveRating(r) }
     }
 
-    private val _saveSharedText = MutableStateFlow(prefs.saveSharedText)
-    val saveSharedText: StateFlow<Boolean> = _saveSharedText.asStateFlow()
-
-    fun setSaveSharedText(enabled: Boolean) {
-        prefs.saveSharedText = enabled
-        _saveSharedText.value = enabled
-    }
-
     private val _showUpNext = MutableStateFlow(prefs.showUpNext)
     val showUpNext: StateFlow<Boolean> = _showUpNext.asStateFlow()
 
@@ -224,10 +216,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
     val cardToggles: StateFlow<CardTogglesState> = _cardToggles.asStateFlow()
 
-    private val _exportExtras = MutableStateFlow(prefs.exportExtras)
-    val exportExtras: StateFlow<Boolean> = _exportExtras.asStateFlow()
-    private val _includeProjects = MutableStateFlow(prefs.includeProjects)
-    val includeProjects: StateFlow<Boolean> = _includeProjects.asStateFlow()
+    private val _backupParts = MutableStateFlow(prefs.backupParts)
+    val backupParts: StateFlow<BackupParts> = _backupParts.asStateFlow()
+    fun setBackupParts(parts: BackupParts) {
+        if (!parts.any) return
+        prefs.backupParts = parts
+        _backupParts.value = parts
+    }
+
 
     /** LogoKit key, on/off switch, per-service domains and a cache epoch (see LogoKit.kt). */
     private val _logoConfig = MutableStateFlow(
@@ -1182,59 +1178,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _bookings.value = repo.bookingsAll()
     }
 
-    /** Handles text shared from another app; the save sheet is blocked in demo mode or when disabled. */
-    fun handleSharedText(text: String) {
-        val incoming = text.trim()
-        if (incoming.isEmpty()) return
-        if (LedgerRepository.isDemoActive()) {
-            _toast.value = "Shared text isn't saved in demo mode"
-            return
-        }
-        if (!prefs.saveSharedText) {
-            _toast.value = "Shared text saving is off"
-            return
-        }
-        push(Sheet.SaveCheckpoint(incoming))
-    }
-
-    fun saveSharedCheckpoint(threadId: Long?, text: String) = io {
-        if (LedgerRepository.isDemoActive() || !prefs.saveSharedText) {
-            _toast.value = "Shared text wasn't saved"
-            return@io
-        }
-        val now = System.currentTimeMillis()
-        val safe = text.takeLast(CHECKPOINT_MAX)
-        val targetThread = if (threadId != null) {
-            repo.threadsAll().firstOrNull { it.id == threadId }
-        } else null
-        val id = targetThread?.id ?: repo.saveThread(
-            WorkThread(0, safe.lineSequence().firstOrNull()?.take(80)?.ifBlank { "Shared work" } ?: "Shared work",
-                ThreadStatus.ACTIVE, 2, nextStep = "Review the saved checkpoint and continue",
-                createdAt = now, updatedAt = now, source = ThreadSource.MANUAL)
-        )
-        val recent = repo.historyAll().filter { it.threadId == id }.maxByOrNull { it.ts }
-        val account = recent?.let { repo.getAccount(it.accountId) }
-        repo.addCheckpoint(id, account?.id, account?.provider ?: Provider.OTHER, now, safe, CheckpointSource.SHARED)
-        _checkpoints.value = repo.checkpointsAll()
-        _threads.value = repo.threadsAll()
-        _toast.value = "Checkpoint saved"
-    }
-
-    fun addCheckpoint(threadId: Long, accountId: Long?, provider: Provider, text: String, source: String = CheckpointSource.MANUAL) = io {
-        if (LedgerRepository.isDemoActive()) return@io
-        val safeText = text.takeLast(CHECKPOINT_MAX)
-        repo.addCheckpoint(threadId, accountId, provider, System.currentTimeMillis(), safeText, source)
-        _checkpoints.value = repo.checkpointsAll()
-        _toast.value = "Checkpoint saved"
-    }
-
-    fun deleteCheckpoint(id: Long) = io {
-        if (LedgerRepository.isDemoActive()) return@io
-        repo.deleteCheckpoint(id)
-        _checkpoints.value = repo.checkpointsAll()
-        _toast.value = "Checkpoint deleted"
-    }
-
     fun setAccountBestFor(accountId: Long, skills: Set<Skill>) = io {
         repo.setAccountBestFor(accountId, skills)
         refreshAccounts()
@@ -1396,14 +1339,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _toast.value = "Booking removed"
     }
 
-    /** Records a quiet activity row after a Relay prompt was successfully copied. */
-    fun logRelayPrompt(threadId: Long, accountId: Long) = io {
-        val thread = repo.threadsAll().firstOrNull { it.id == threadId } ?: return@io
-        if (repo.getAccount(accountId) == null) return@io
-        repo.addHistory(accountId, System.currentTimeMillis(), thread.title, threadId, "THREAD_RELAY")
-        refreshHistory()
-    }
-
     /** Logs a deliberate Ledger continuation or handoff choice against its target account. */
     fun logThreadAction(threadId: Long, accountId: Long, choice: String) = io {
         val thread = repo.threadsAll().firstOrNull { it.id == threadId } ?: return@io
@@ -1432,94 +1367,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshAccounts()
         refreshHistory()
         _toast.value = "History cleared"
-    }
-
-    // ---- import / export ------------------------------------------------------------------
-
-    fun importText(text: String) = io {
-        if (LedgerRepository.isDemoActive()) {
-            _toast.value = "Not available in demo mode"
-            return@io
-        }
-        if (isProjectsCsv(text)) {
-            val imported = projectsCsvToJson(text, _accounts.value.associate { it.name to it.id })
-            if (imported == null) {
-                _toast.value = "No valid Projects rows found"
-            } else {
-                repo.saveProjectsJson(imported)
-                _toast.value = "Imported Projects"
-            }
-            return@io
-        }
-        val rows = rowsToImport(parseTable(text))
-        if (rows.isEmpty()) {
-            _toast.value = "No accounts found. Each line needs an email."
-            return@io
-        }
-        val wasEmpty = repo.accounts().isEmpty()
-        val known = repo.accounts().map { it.email.lowercase() }.toMutableSet()
-        var added = 0
-        var skipped = 0
-        for (r in rows) {
-            if (!known.add(r.email.lowercase())) {
-                skipped++
-                continue
-            }
-            val importedId = repo.insert(
-                Account(
-                    id = 0L, name = r.name, email = r.email, group = r.group,
-                    note = r.note, active = r.active, provider = r.provider,
-                    lastTask = splitTask(r.lastTask).second, taskTitle = splitTask(r.lastTask).first,
-                    resetAt = r.resetAt, limited = r.resetAt > 0L && r.limited, quietAlerts = r.quietAlerts,
-                    plan = r.plan, budget = r.budget, billingDay = r.billingDay
-                )
-            )
-            added++
-            if (importedId > 0) {
-                logActivity(importedId, "ACCOUNT_ADDED", "Account added by import")
-                repo.getAccount(importedId)?.let { RenewalScheduler.sync(ctx, it) }
-            }
-        }
-        if (added > 0) firstAccountSwitchesToMyOrder(wasEmpty)
-        refreshAccounts()
-        refreshHistory()
-        _toast.value = if (skipped > 0) "Imported $added · skipped $skipped duplicates" else "Imported $added accounts"
-        if (added > 0 && !isPro.value && ProLimits.overFree(repo.accounts())) {
-            _toast.value = _toast.value + " · Adding more needs Pro"
-        }
-    }
-
-    fun projectsCsv(): String {
-        if (LedgerRepository.isDemoActive()) {
-            _toast.value = "Not available in demo mode"
-            return ""
-        }
-        return projectsJsonToCsv(repo.projectsJson(), _accounts.value.associate { it.id to it.name })
-    }
-
-    fun accountsCsv(): String {
-        if (LedgerRepository.isDemoActive()) {
-            _toast.value = "Not available in demo mode"
-            return ""
-        }
-        return accountsToCsv(_accounts.value, _exportExtras.value, System.currentTimeMillis())
-    }
-
-    fun historyCsv(): String {
-        if (LedgerRepository.isDemoActive()) {
-            _toast.value = "Not available in demo mode"
-            return ""
-        }
-        return historyToCsv(_history.value, _accounts.value)
-    }
-
-    /** CSV of the Ledger entries currently listed (same writer as Export history). Blocked in demo mode. */
-    fun ledgerCsv(entries: List<HistoryEntry>): String {
-        if (LedgerRepository.isDemoActive()) {
-            _toast.value = "Not available in demo mode"
-            return ""
-        }
-        return historyToCsv(entries, _accounts.value)
     }
 
     // ---- backup & restore -------------------------------------------------------------------
@@ -1556,7 +1403,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         return@withLock
                     }
                     val startedAt = System.currentTimeMillis()
-                    val bytes = LedgerBackup.build(LedgerRepository.get(ctx).snapshot(includeProjects = prefs.includeProjects), startedAt, pw)
+                    val bytes = LedgerBackup.build(LedgerRepository.get(ctx).snapshot(parts = prefs.backupParts), startedAt, pw)
                     DriveBackup.upload(token, bytes)
                     prefs.lastDriveBackupAt = startedAt
                     _lastDriveBackup.value = startedAt
@@ -1627,7 +1474,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         return@withLock
                     }
                     val startedAt = System.currentTimeMillis()
-                    val bytes = LedgerBackup.build(LedgerRepository.get(ctx).snapshot(includeProjects = prefs.includeProjects), startedAt, pw)
+                    val bytes = LedgerBackup.build(LedgerRepository.get(ctx).snapshot(parts = prefs.backupParts), startedAt, pw)
                     LedgerBackup.writeFile(ctx, uri, bytes)
                     prefs.lastBackupAt = startedAt
                     _lastBackup.value = startedAt
@@ -1722,7 +1569,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 pendingFile = null
                 _restoreNeedsPassword.value = false
                 _restorePasswordError.value = null
-                _restorePreview.value = RestorePreview(data.accounts.size, data.history.size, data.createdAt)
+                _restorePreview.value = RestorePreview(data.accounts.size, data.history.size, data.createdAt, data.parts)
             } catch (e: BackupException) {
                 _restorePasswordError.value = e.message ?: "Couldn't open that backup"
             } catch (e: Exception) {
@@ -1766,14 +1613,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val old = realRepo.accounts()
                     val oldBookings = realRepo.bookingsAll()
                     val newPhotos = ArrayList<String>()
+                    val parts = data.parts
                     val ok = try {
-                        val restored = data.accounts.map { b ->
+                        val restored = if (!parts.accounts) emptyList() else data.accounts.map { b ->
                             val path = b.photoBytes?.let { PhotoStore.restore(ctx, b.account.id, it, false) }.orEmpty()
                             if (path.isNotEmpty()) newPhotos.add(path)
                             // A chosen animal is kept as text; only gallery photos are files.
                             b.account.copy(photo = path.ifEmpty { b.account.photo.takeIf { isGeneratedPhoto(it) }.orEmpty() })
                         }
-                        realRepo.replaceAll(restored, data.history, data.groups, data.models, data.lastExpanded, data.threads, data.checkpoints, data.bookings, data.projectsJson)
+                        realRepo.restoreParts(parts, restored, data.history, data.groups, data.models, data.lastExpanded, data.threads, data.checkpoints, data.bookings, data.projectsJson, data.ratings, data.lastTasks)
                         true
                     } catch (e: Exception) {
                         newPhotos.forEach { PhotoStore.delete(it) }
@@ -1781,7 +1629,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (ok) {
                         oldBookings.forEach { BookingScheduler.cancel(ctx, it.id) }
-                        old.forEach { a ->
+                        if (parts.accounts) old.forEach { a ->
                             ReminderScheduler.cancel(ctx, a.id)
                             RenewalScheduler.cancel(ctx, a.id)
                             NotificationManagerCompat.from(ctx).cancel(NotificationHelper.notifId(a.id))
@@ -1797,7 +1645,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _filter.value = ListFilter()
                         _reorder.value = false
                         reload()
-                        _toast.value = "Restored ${data.accounts.size} accounts"
+                        _toast.value = "Restored " + parts.names().joinToString(", ").lowercase()
                     } else {
                         _toast.value = "Restore failed. Your current data is unchanged."
                     }
@@ -1936,16 +1784,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearGroupToggles(group: String) {
         val s = _cardToggles.value
         saveToggles(s.copy(perGroup = s.perGroup - group.trim().lowercase()))
-    }
-
-    fun setExportExtras(on: Boolean) {
-        prefs.exportExtras = on
-        _exportExtras.value = on
-    }
-
-    fun setIncludeProjects(on: Boolean) {
-        prefs.includeProjects = on
-        _includeProjects.value = on
     }
 
     // --- LogoKit logos ---------------------------------------------------------------------

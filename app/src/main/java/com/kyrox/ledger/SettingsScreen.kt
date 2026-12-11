@@ -1506,13 +1506,11 @@ fun SettingsScreen(
     val license by vm.license.collectAsState()
     var confirmRemovePro by remember { mutableStateOf(false) }
     val cardToggles by vm.cardToggles.collectAsState()
-    val saveSharedText by vm.saveSharedText.collectAsState()
     val showUpNext by vm.showUpNext.collectAsState()
     val noTaskStrip by vm.noTaskStrip.collectAsState()
     val powerSave by vm.powerSave.collectAsState()
     val demoMode by vm.demoMode.collectAsState()
-    val exportExtras by vm.exportExtras.collectAsState()
-    val includeProjects by vm.includeProjects.collectAsState()
+    val backupParts by vm.backupParts.collectAsState()
     val lastBackup by vm.lastBackup.collectAsState()
     val lastDrive by vm.lastDriveBackup.collectAsState()
     val backupBusy by vm.backupBusy.collectAsState()
@@ -1521,6 +1519,7 @@ fun SettingsScreen(
     val restorePasswordError by vm.restorePasswordError.collectAsState()
     var askBackupPassword by remember { mutableStateOf(false) }
     var driveBackupFlow by remember { mutableStateOf(false) }
+    var partsDialog by remember { mutableStateOf<String?>(null) }
     var accountTick by remember { mutableStateOf(0) }
     var showDriveMenu by remember { mutableStateOf(false) }
     val autoBackupPrefs = remember { Prefs(context) }
@@ -1596,63 +1595,11 @@ fun SettingsScreen(
     }
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // Files waiting to be saved, as (file name, CSV text). The picker is shown for the first one;
-    // when it answers, the next is launched.
-    var exportQueue by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var exportFailed by remember { mutableStateOf(false) }
-    var askExport by remember { mutableStateOf(false) }
-    var showImportExport by remember { mutableStateOf(false) }
     var showBackupMenu by remember { mutableStateOf(false) }
     var showRestoreChoice by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var pickingColour by remember { mutableStateOf(false) }
     val appInfo = remember { readAppInfo(context) }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null && demoMode) {
-            vm.showToast("Not available in demo mode")
-        } else if (uri != null) {
-            val text = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
-            if (text.isNullOrBlank()) vm.showToast("Couldn't read that file") else vm.importText(text)
-        }
-    }
-    // The callback below re-launches the picker for the next queued file, so it reaches the launcher
-    // through this holder (a val can't be referenced inside its own initializer).
-    val exportLauncherRef = remember { arrayOfNulls<ManagedActivityResultLauncher<String, Uri?>>(1) }
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri: Uri? ->
-        val current = exportQueue.firstOrNull()
-        if (uri == null || current == null) {
-            exportQueue = emptyList() // picker cancelled: skip the rest
-            exportFailed = false
-        } else if (demoMode) {
-            exportQueue = emptyList()
-            vm.showToast("Not available in demo mode")
-        } else {
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(current.second.toByteArray()) }
-            }.isSuccess
-            if (!ok) exportFailed = true
-            val rest = exportQueue.drop(1)
-            exportQueue = rest
-            if (rest.isEmpty()) {
-                vm.showToast(if (exportFailed) "Export failed" else "Exported")
-                exportFailed = false
-            } else {
-                runCatching { exportLauncherRef[0]!!.launch(rest.first().first) }.onFailure {
-                    exportQueue = emptyList()
-                    vm.showToast("No file picker available")
-                }
-            }
-        }
-    }
-
-    exportLauncherRef[0] = exportLauncher
 
     // Backup and restore go through the system file picker, so any storage or cloud app that
     // offers itself there (Drive, Dropbox, OneDrive, Proton Drive, …) works without extra code.
@@ -2041,32 +1988,15 @@ fun SettingsScreen(
                     }
                 }
 
-                SettingsSection(
-                    "Relay", if (saveSharedText) "Shared replies can be saved as checkpoints" else "Shared text intake is off",
-                    icon = { SettingsIcon(SettingsIconKind.Relay, p.sub) }, inGroup = true, topDivider = true
-                ) {
-                    SwitchRow(
-                        "Save text shared from other apps",
-                        "Choose a plan and save shared replies as checkpoints.",
-                        saveSharedText,
-                        vm::setSaveSharedText
-                    )
-                }
-
                 }
 
             GroupLabel("Data")
             SettingsGroup {
                 // ---- Data & backup ---------------------------------------------------------------
                 SettingsSection(
-                    "Data & backup", "Import, export, backup, restore, clear",
+                    "Data & backup", "Backup, restore, clear",
                     icon = { SettingsIcon(SettingsIconKind.Data, p.sub) }, inGroup = true
                 ) {
-                    NavRow(
-                        "Import & export", "Import from file, export as CSV",
-                        { showImportExport = true }
-                    )
-                    Hairline()
                     NavRow(
                         "Local (Phone storage)",
                         if (lastBackup > 0L) "Encrypted · last backup: ${fmtDateTimeFull(lastBackup)}"
@@ -2454,24 +2384,6 @@ fun SettingsScreen(
         )
     }
 
-    if (showImportExport) {
-        MenuListDialog(
-            title = "Import & export",
-            rows = listOf(
-                MenuListRow("Import from file", "CSV exported from Excel or Google Sheets") {
-                    showImportExport = false
-                    if (demoMode) vm.showToast("Not available in demo mode")
-                    else importLauncher.launch(arrayOf("*/*"))
-                },
-                MenuListRow("Export", "Choose accounts, history or both as CSV files") {
-                    showImportExport = false
-                    if (demoMode) vm.showToast("Not available in demo mode") else askExport = true
-                }
-            ),
-            onDismiss = { showImportExport = false }
-        )
-    }
-
     if (showBackupMenu) {
         MenuListDialog(
             title = "Local (Phone storage)",
@@ -2482,7 +2394,15 @@ fun SettingsScreen(
                     else "Encrypted with your password · saved to a file on this phone"
                 ) {
                     showBackupMenu = false
-                    if (demoMode) vm.showToast("Not available in demo mode") else if (!backupBusy) askBackupPassword = true
+                    if (demoMode) vm.showToast("Not available in demo mode") else if (!backupBusy) partsDialog = "backup"
+                },
+                MenuListRow(
+                    "What to back up",
+                    (if (backupParts.all) "Accounts · History · Projects" else backupParts.names().joinToString(" · ")) +
+                        " · used by every backup"
+                ) {
+                    showBackupMenu = false
+                    if (demoMode) vm.showToast("Not available in demo mode") else partsDialog = "settings"
                 },
                 MenuListRow(
                     "Automatic backup",
@@ -2496,7 +2416,7 @@ fun SettingsScreen(
                     showBackupMenu = false
                     if (demoMode) vm.showToast("Not available in demo mode") else showAutoBackupOptions = true
                 },
-                MenuListRow("Restore", "From a backup file or an automatic backup · replaces everything") {
+                MenuListRow("Restore", "From a backup file or an automatic backup · replaces what the backup holds") {
                     showBackupMenu = false
                     if (demoMode) vm.showToast("Not available in demo mode") else showRestoreChoice = true
                 }
@@ -2523,9 +2443,9 @@ fun SettingsScreen(
                 ) {
                     showDriveMenu = false
                     if (demoMode) vm.showToast("Not available in demo mode")
-                    else if (!backupBusy) { driveBackupFlow = true; askBackupPassword = true }
+                    else if (!backupBusy) { driveBackupFlow = true; partsDialog = "backup" }
                 },
-                MenuListRow("Restore", "The backup saved in your Drive · replaces everything") {
+                MenuListRow("Restore", "The backup saved in your Drive · replaces what the backup holds") {
                     showDriveMenu = false
                     if (demoMode) vm.showToast("Not available in demo mode")
                     else if (!backupBusy) {
@@ -2551,7 +2471,7 @@ fun SettingsScreen(
         MenuListDialog(
             title = "Restore from",
             rows = listOf(
-                MenuListRow("A backup file", "Choose an encrypted backup file · replaces everything") {
+                MenuListRow("A backup file", "Choose an encrypted backup file · replaces what the backup holds") {
                     showRestoreChoice = false
                     if (!backupBusy) {
                         runCatching { restoreLauncher.launch(arrayOf("*/*")) }
@@ -2564,32 +2484,6 @@ fun SettingsScreen(
                 }
             ),
             onDismiss = { showRestoreChoice = false }
-        )
-    }
-
-    if (askExport) {
-        ExportDialog(
-            onExport = { accounts, history, projects ->
-                askExport = false
-                val files = buildList {
-                    if (accounts) add("ledger-accounts.csv" to vm.accountsCsv())
-                    if (history) add("ledger-history.csv" to vm.historyCsv())
-                    if (projects) add("ledger-projects.csv" to vm.projectsCsv())
-                }
-                if (files.isNotEmpty()) {
-                    exportQueue = files
-                    exportFailed = false
-                    runCatching { exportLauncher.launch(files.first().first) }.onFailure {
-                        exportQueue = emptyList()
-                        vm.showToast("No file picker available")
-                    }
-                }
-            },
-            onDismiss = { askExport = false },
-            includeExtras = exportExtras,
-            onIncludeExtras = { haptic(Haptic.SELECT); vm.setExportExtras(it) },
-            includeProjects = includeProjects,
-            onIncludeProjects = { haptic(Haptic.SELECT); vm.setIncludeProjects(it) }
         )
     }
 
@@ -2764,6 +2658,19 @@ fun SettingsScreen(
         )
     }
 
+    partsDialog?.let { mode ->
+        BackupPartsDialog(
+            initial = backupParts,
+            confirmLabel = if (mode == "backup") "Continue" else "Save",
+            onConfirm = { chosen ->
+                vm.setBackupParts(chosen)
+                partsDialog = null
+                if (mode == "backup") askBackupPassword = true
+            },
+            onDismiss = { partsDialog = null; driveBackupFlow = false }
+        )
+    }
+
     if (askBackupPassword) {
         PasswordDialog(
             title = "Set a backup password",
@@ -2814,8 +2721,13 @@ fun SettingsScreen(
         val made = if (r.createdAt > 0L) " made ${fmtDateTimeFull(r.createdAt)}" else ""
         ConfirmDialog(
             title = "Replace current data?",
-            message = "This backup$made has ${r.accounts} accounts and ${r.history} history entries. " +
-                "Restoring replaces all accounts, history, groups and models now in the app. " +
+            message = "This backup$made has " + buildList {
+                    if (r.parts.accounts) add("${r.accounts} accounts")
+                    if (r.parts.history) add("${r.history} history entries")
+                    if (r.parts.projects) add("projects")
+                }.joinToString(", ") + ". " +
+                "Restoring replaces the " + r.parts.names().joinToString(", ").lowercase() + " now in the app; anything else stays as it is. " +
+                (if (r.parts.accounts && !r.parts.history) "History of accounts that aren't in this backup is removed. " else "") +
                 "This can't be undone, so back up first if you may need today's data.",
             confirmLabel = "Replace",
             onConfirm = { vm.confirmRestore() },

@@ -555,7 +555,6 @@ internal fun GroupCaption(
     onTapAll: (() -> Unit)? = null,
     onEditGroup: (String) -> Unit,
     onDeleteGroup: (String) -> Unit,
-    onExportGroup: (String) -> Unit,
     toggles: CardTogglesState,
     onGroupToggle: (String, CardPart, Boolean) -> Unit,
     onUseGlobalToggles: (String) -> Unit,
@@ -595,7 +594,7 @@ internal fun GroupCaption(
             AllMenuButton(toggles, onAddAccount, onGlobalToggle)
         } else if (section.name.isNotBlank()) {
             GroupMenuButton(
-                section.name, section.members.size, onEditGroup, onDeleteGroup, onExportGroup,
+                section.name, section.members.size, onEditGroup, onDeleteGroup,
                 toggles, onGroupToggle, onUseGlobalToggles
             )
         }
@@ -643,7 +642,7 @@ internal fun AllMenuButton(
 
 /**
  * The three-dot menu for a group: Edit (opens the group editor), Delete (asks first; the group's
- * accounts are kept and become ungrouped) and Export (CSV of the group's accounts with their last task).
+ * accounts are kept and become ungrouped) and Card details.
  */
 @Composable
 internal fun GroupMenuButton(
@@ -651,7 +650,6 @@ internal fun GroupMenuButton(
     accountCount: Int,
     onEdit: (String) -> Unit,
     onDelete: (String) -> Unit,
-    onExport: (String) -> Unit,
     toggles: CardTogglesState,
     onToggle: (String, CardPart, Boolean) -> Unit,
     onUseGlobal: (String) -> Unit
@@ -670,7 +668,6 @@ internal fun GroupMenuButton(
             PopupMenuCard(onDismiss = { open = false }, offsetY = 43.dp, endInset = 19.dp) {
                 PopupMenuItem("Edit") { open = false; onEdit(name) }
                 PopupMenuItem("Delete", p.red) { open = false; confirmDelete = true }
-                PopupMenuItem("Export") { open = false; onExport(name) }
                 PopupMenuDivider()
                 PopupMenuItem("Card details") { open = false; showToggles = true }
             }

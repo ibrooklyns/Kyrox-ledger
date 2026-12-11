@@ -446,9 +446,7 @@ fun OverlayLayer(vm: MainViewModel) {
                         sheet.accountId, sheet.firstTs, accounts, groups, groupSort, history, threads, now,
                         { vm.push(it) }, pop
                     )
-                    is Sheet.Paste -> PasteSheet(vm, pop)
                     is Sheet.PromptEditor -> PromptEditorSheet(sheet.id, sheet.prefill, vm, pop)
-                    is Sheet.SaveCheckpoint -> SaveCheckpointSheet(sheet.text, vm, pop)
                     is Sheet.Filter -> FilterSheet(accounts, filter, sort, now, vm, pop)
                     is Sheet.Group -> GroupSheet(sheet.name, accounts, groups, now, vm, pop)
                     is Sheet.Sort -> SortSheet(groups, sort, groupSort, vm, pop)

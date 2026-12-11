@@ -426,7 +426,9 @@ class LedgerSnapshot(
     val threads: List<WorkThread> = emptyList(),
     val checkpoints: List<Checkpoint> = emptyList(),
     val bookings: List<SlotBooking> = emptyList(),
-    val projectsJson: String? = null
+    val projectsJson: String? = null,
+    val ratings: List<WindowRating> = emptyList(),
+    val parts: BackupParts = BackupParts()
 )
 
 /** All account data lives in this private on-device database; nothing is stored in the APK. */
@@ -526,11 +528,24 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
     // ---- backup & restore ---------------------------------------------------------------------
 
     /** Reads every table inside one transaction so a backup never mixes two states. */
-    fun snapshot(includeProjects: Boolean = true): LedgerSnapshot {
+    fun snapshot(includeProjects: Boolean = true, parts: BackupParts = BackupParts(projects = includeProjects)): LedgerSnapshot {
         val db = helper.writableDatabase
         db.beginTransaction()
         try {
-            val s = LedgerSnapshot(accounts(), historyAll(), groups(), models(), lastExpandedId(), threadsAll(), checkpointsAll(), bookingsAll(), projectsPayloadForBackup(projectsJson(), includeProjects, isDemoActive()))
+            // Accounts are always read: the History part stores each account's last task and title from them.
+            val s = LedgerSnapshot(
+                accounts(),
+                if (parts.history) historyAll() else emptyList(),
+                if (parts.accounts) groups() else emptyList(),
+                if (parts.accounts) models() else emptyList(),
+                if (parts.accounts) lastExpandedId() else null,
+                if (parts.history) threadsAll() else emptyList(),
+                if (parts.history) checkpointsAll() else emptyList(),
+                if (parts.history) bookingsAll() else emptyList(),
+                projectsPayloadForBackup(projectsJson(), parts.projects, isDemoActive()),
+                if (parts.accounts) ratingsAll() else emptyList(),
+                parts
+            )
             db.setTransactionSuccessful()
             return s
         } finally {
@@ -647,6 +662,156 @@ class LedgerRepository private constructor(context: Context, databaseName: Strin
                 v.put("key", STATE_LAST_EXPANDED)
                 v.put("value", lastExpanded.toString())
                 db.insertWithOnConflict("app_state", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * Restores only the parts a backup holds; everything else in the app stays as it is. All or nothing.
+     * Accounts: accounts, groups, models, power ratings. History: check-ins, log, threads, bookings (and each
+     * account's last task when accounts themselves are not restored). Projects: the projects payload.
+     * Rows left pointing at something that no longer exists are tidied up inside the same transaction.
+     */
+    fun restoreParts(
+        parts: BackupParts,
+        accounts: List<Account>,
+        history: List<HistoryEntry>,
+        groups: List<GroupInfo>,
+        models: List<String>,
+        lastExpanded: Long?,
+        threads: List<WorkThread>,
+        checkpoints: List<Checkpoint>,
+        bookings: List<SlotBooking>,
+        projectsJson: String?,
+        ratings: List<WindowRating>,
+        lastTasks: List<AccountLastTask>
+    ) {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            if (parts.accounts || parts.history) db.delete("pick_events", null, null)
+            if (parts.accounts) {
+                db.delete("window_ratings", null, null)
+                db.delete("accounts", null, null)
+                db.delete("acct_groups", null, null)
+                db.delete("models", null, null)
+                db.delete("app_state", "key = ?", arrayOf(STATE_LAST_EXPANDED))
+                accounts.forEach { a ->
+                    val v = a.toValues()
+                    v.put("id", a.id)
+                    db.insertOrThrow("accounts", null, v)
+                }
+                groups.forEachIndexed { i, g ->
+                    val v = ContentValues()
+                    v.put("name", g.name); v.put("description", g.description); v.put("pos", i + 1)
+                    db.insertWithOnConflict("acct_groups", null, v, SQLiteDatabase.CONFLICT_IGNORE)
+                }
+                models.forEach { m ->
+                    val v = ContentValues()
+                    v.put("name", m)
+                    db.insertWithOnConflict("models", null, v, SQLiteDatabase.CONFLICT_IGNORE)
+                }
+                ratings.forEach { r ->
+                    val v = ContentValues()
+                    v.put("account_id", r.accountId); v.put("hist_id", r.histId); v.put("ts", r.ts)
+                    fun put(key: String, x: Int?) { if (x == null) v.putNull(key) else v.put(key, x) }
+                    put("lasted", r.lasted); put("outcome", r.outcome); put("understood", r.understood)
+                    put("context", r.context); put("speed", r.speed)
+                    db.insertWithOnConflict("window_ratings", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                if (lastExpanded != null) {
+                    val v = ContentValues()
+                    v.put("key", STATE_LAST_EXPANDED); v.put("value", lastExpanded.toString())
+                    db.insertWithOnConflict("app_state", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            val accountIds = HashSet<Long>()
+            db.rawQuery("SELECT id FROM accounts", null).use { c -> while (c.moveToNext()) accountIds.add(c.getLong(0)) }
+
+            if (parts.history) {
+                db.delete("history", null, null)
+                db.delete("threads", null, null)
+                db.delete("checkpoints", null, null)
+                db.delete("slot_bookings", null, null)
+                history.filter { it.accountId in accountIds }.forEach { h ->
+                    val v = ContentValues()
+                    v.put("id", h.id); v.put("account_id", h.accountId); v.put("ts", h.ts); v.put("task", h.task)
+                    if (h.threadId == null) v.putNull("thread_id") else v.put("thread_id", h.threadId)
+                    if (h.kind == null) v.putNull("kind") else v.put("kind", h.kind)
+                    v.put("pinned", if (h.pinned) 1 else 0)
+                    if (h.via == null) v.putNull("via") else v.put("via", h.via)
+                    if (h.fromAccountId == null) v.putNull("from_account_id") else v.put("from_account_id", h.fromAccountId)
+                    db.insertOrThrow("history", null, v)
+                }
+                threads.forEach { t ->
+                    val v = ContentValues().apply {
+                        put("id", t.id); put("title", t.title); put("status", t.status.name)
+                        put("priority", t.priority.coerceIn(1, 3)); if (t.due == null) putNull("due") else put("due", t.due)
+                        if (t.preferredProvider == null) putNull("preferred_provider") else put("preferred_provider", t.preferredProvider.name)
+                        put("next_step", t.nextStep); put("created_at", t.createdAt); put("updated_at", t.updatedAt)
+                        put("source", t.source); put("brief_goal", t.briefGoal); put("brief_decisions", t.briefDecisions)
+                        put("brief_state", t.briefState); put("brief_at", t.briefAt); put("needs", t.needs?.name ?: "")
+                    }
+                    db.insertOrThrow("threads", null, v)
+                }
+                val threadIds = threads.map { it.id }.toSet()
+                newestCheckpointsPerThread(checkpoints)
+                    .filter { it.threadId in threadIds && (it.accountId == null || it.accountId in accountIds) }
+                    .forEach { checkpoint ->
+                        val v = ContentValues().apply {
+                            put("id", checkpoint.id); put("thread_id", checkpoint.threadId)
+                            if (checkpoint.accountId == null) putNull("account_id") else put("account_id", checkpoint.accountId)
+                            put("provider", checkpoint.provider.name); put("ts", checkpoint.ts)
+                            put("text", checkpoint.text.takeLast(CHECKPOINT_MAX)); put("source", checkpoint.source)
+                        }
+                        db.insertOrThrow("checkpoints", null, v)
+                    }
+                bookings.filter { it.threadId in threadIds && it.accountId in accountIds }.forEach { booking ->
+                    val v = ContentValues().apply {
+                        put("id", booking.id); put("thread_id", booking.threadId); put("account_id", booking.accountId)
+                        put("slot_at", booking.slotAt); put("created_at", booking.createdAt); put("done", if (booking.done) 1 else 0)
+                    }
+                    db.insertOrThrow("slot_bookings", null, v)
+                }
+                if (!parts.accounts) {
+                    // Keep each existing account's last task and title in step with the restored history.
+                    lastTasks.filter { it.accountId in accountIds }.forEach { t ->
+                        val v = ContentValues()
+                        v.put("last_task", t.lastTask); v.put("task_title", t.taskTitle)
+                        v.put("last_checkin", t.lastCheckIn); v.put("current_checkin_id", t.currentCheckInId)
+                        db.update("accounts", v, "id = ?", arrayOf(t.accountId.toString()))
+                    }
+                }
+            } else if (parts.accounts) {
+                // Accounts replaced, history kept: drop rows of accounts that are gone.
+                db.execSQL("DELETE FROM history WHERE account_id NOT IN (SELECT id FROM accounts)")
+                db.execSQL("DELETE FROM slot_bookings WHERE account_id NOT IN (SELECT id FROM accounts)")
+                db.execSQL("DELETE FROM checkpoints WHERE account_id IS NOT NULL AND account_id NOT IN (SELECT id FROM accounts)")
+            }
+            if (parts.accounts != parts.history) {
+                // Pointers into the history that no longer match it: newest check-in, or none.
+                db.execSQL(
+                    "UPDATE accounts SET current_checkin_id = COALESCE((SELECT h.id FROM history h " +
+                        "WHERE h.account_id = accounts.id AND (h.kind IS NULL OR h.kind = 'CHECK_IN') " +
+                        "ORDER BY h.ts DESC, h.id DESC LIMIT 1), 0) " +
+                        "WHERE current_checkin_id NOT IN (SELECT id FROM history)"
+                )
+                db.execSQL("UPDATE accounts SET undo_hist_id = 0 WHERE undo_hist_id <> 0 AND undo_hist_id NOT IN (SELECT id FROM history)")
+            }
+            if (parts.projects && projectsJson != null) {
+                val v = ContentValues().apply { put("key", "projects_json"); put("value", sanitizeProjectsJson(projectsJson, accountIds)) }
+                db.insertWithOnConflict("app_state", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+            } else if (parts.accounts) {
+                // Projects not restored but accounts were: forget assignments to accounts that are gone.
+                val current = db.rawQuery("SELECT value FROM app_state WHERE key = ?", arrayOf("projects_json"))
+                    .use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                if (current != null) {
+                    val v = ContentValues().apply { put("key", "projects_json"); put("value", sanitizeProjectsJson(current, accountIds)) }
+                    db.insertWithOnConflict("app_state", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                }
             }
             db.setTransactionSuccessful()
         } finally {

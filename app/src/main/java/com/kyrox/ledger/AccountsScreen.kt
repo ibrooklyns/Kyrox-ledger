@@ -530,34 +530,6 @@ fun AccountsScreen(
     var tipDismissed by remember { mutableStateOf(prefs.groupTipDismissed) }
     var tipClosing by remember { mutableStateOf(false) }
     val showTip = loaded && accounts.isNotEmpty() && namedGroupCount == 0 && !tipDismissed
-    var pendingExport by remember { mutableStateOf("") }
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val ok = runCatching {
-                val out = context.contentResolver.openOutputStream(uri) ?: error("no stream")
-                out.use { it.write(pendingExport.toByteArray()) }
-            }.isSuccess
-            onToast(if (ok) "Exported" else "Export failed")
-        }
-    }
-    // Same CSV writer as Settings > Export accounts (with last task / check-in), for one group.
-    val onExportGroup: (String) -> Unit = { name ->
-        if (LedgerRepository.isDemoActive()) {
-            onToast("Not available in demo mode")
-        } else {
-            val members = sections.firstOrNull { it.name.equals(name, true) }?.members.orEmpty()
-            if (members.isEmpty()) {
-                onToast("No accounts to export")
-            } else {
-                pendingExport = "\uFEFF" + accountsToCsv(members, true, now)
-                val file = name.replace(Regex("[\\/:*?\"<>|\\s]+"), "-").trim('-').ifEmpty { "export" }
-                runCatching { exportLauncher.launch("group-$file.csv") }.onFailure { onToast("Export failed") }
-            }
-        }
-    }
-
     val readyCount = accounts.count { it.isReady(now) }
     val runningCount = accounts.count { it.isRunning(now) }
     val coolingCount = accounts.count { it.isCooling(now) }
@@ -901,7 +873,6 @@ fun AccountsScreen(
                             onTapAll = if (flatMode) ({ haptic(Haptic.SELECT); toggleAllKinds() }) else null,
                             onEditGroup = onEditGroup,
                             onDeleteGroup = onDeleteGroup,
-                            onExportGroup = onExportGroup,
                             toggles = toggles,
                             onGroupToggle = onGroupToggle,
                             onUseGlobalToggles = onUseGlobalToggles,
@@ -1339,7 +1310,7 @@ private fun EmptyState(onAdd: () -> Unit) {
         Text("No accounts yet", color = p.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Add one by hand, or import your list from a CSV file in Settings.",
+            "Add one by hand, or paste a list of accounts.",
             color = p.sub, fontSize = 13.sp, textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(16.dp))
