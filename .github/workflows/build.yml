@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore: ['project.zip']
+    paths:
+      - 'project.zip'
+      - '.github/workflows/**'
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,13 +18,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
+      - name: Unpack project.zip
+        run: |
+          rm -rf _build && mkdir _build
+          unzip -q project.zip -d _build
+          dir=$(find _build -maxdepth 2 -name settings.gradle.kts -printf '%h\n' | head -1)
+          [ -n "$dir" ] || { echo "settings.gradle.kts not found in project.zip"; exit 1; }
+          echo "BUILD_DIR=$dir" >> "$GITHUB_ENV"
       - name: Restore signing key
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/ledger.keystore
-          printf "storePassword=%s\nkeyPassword=%s\n" "${{ secrets.STORE_PASSWORD }}" "${{ secrets.KEY_PASSWORD }}" > keystore.properties
-      - run: gradle assembleRelease
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$BUILD_DIR/app/ledger.keystore"
+          printf "storePassword=%s\nkeyPassword=%s\n" "${{ secrets.STORE_PASSWORD }}" "${{ secrets.KEY_PASSWORD }}" > "$BUILD_DIR/keystore.properties"
+      - run: gradle -p "$BUILD_DIR" assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: kyrox-ledger-${{ github.run_number }}
-          path: app/build/outputs/apk/release/*.apk
-          
+          path: ${{ env.BUILD_DIR }}/app/build/outputs/apk/release/*.apk
