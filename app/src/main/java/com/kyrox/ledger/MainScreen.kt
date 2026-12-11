@@ -186,7 +186,7 @@ fun ContentLayer(vm: MainViewModel) {
         NavAutoHideConnection(with(hideDensity) { NavAutoHide.Distance.toPx() })
     }
     // Always start a tab, and always turn the feature off, with the bar showing.
-    LaunchedEffect(tab, hideActive) { NavAutoHide.offset = 0f }
+    LaunchedEffect(tab, hideActive) { NavAutoHide.offset = 0f; BlurActivity.poke() }
 
     // Back from any other tab returns to Accounts (the home tab); only Accounts lets back close the app.
     BackHandler(enabled = tab != MainTab.ACCOUNTS && sheets.isEmpty()) { vm.selectTab(MainTab.ACCOUNTS) }
@@ -199,7 +199,7 @@ fun ContentLayer(vm: MainViewModel) {
     // The page behind dialogs, cards and sheets gets only a VERY slight blur (PageBlur in Blur.kt), so it stays
     // readable like iOS; the glass itself does the real blurring (see BlurPanel).
     val blurRadius by animateDpAsState(
-        if (sheets.any { it !is Sheet.Time } || OpenSheets.count > 0 || OpenDialogs.count > 0 || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null) PageBlur else 0.dp, pTween(260), label = "blur"
+        if (sheets.any { it !is Sheet.Time } || OpenSheets.count > 0 || OpenDialogs.count > 0 || ProjectEditorHost.request != null || TaskLaunchPadHost.request != null) PageBlur else 0.dp, pTween(70), label = "blur"
     )
     val sheetBlur =
         if (!PowerSave.on && Build.VERSION.SDK_INT >= 31 && blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
@@ -673,6 +673,7 @@ private fun GlassTabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier
                         update = { v ->
                             v.geom = lensGeom
                             v.tint = lensTint
+                            v.idleTickMs = BlurActivity.NAV_SAFETY_MS
                         }
                     )
                 }
