@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Kyrox brand: red gradient FF0000 (top) to CC0000 (bottom), white mark -->
-    <color name="kyrox_red">#FF0000</color>
-    <color name="kyrox_red_deep">#CC0000</color>
-    <color name="kyrox_red_tint">#FFD0D0</color>
-</resources>

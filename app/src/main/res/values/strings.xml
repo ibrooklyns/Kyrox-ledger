@@ -1,9 +1,0 @@
-<resources>
-    <string name="app_name">Kyrox Ledger</string>
-    <string name="shortcut_check_in_short">Check in next</string>
-    <string name="shortcut_check_in_long">Check in next pick</string>
-    <string name="shortcut_prompts_short">Prompts</string>
-    <string name="shortcut_prompts_long">Open Prompts</string>
-    <string name="shortcut_disabled">This shortcut is no longer available</string>
-    <string name="tile_check_in_label">Check in next</string>
-</resources>
