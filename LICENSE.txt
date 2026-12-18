@@ -1,0 +1,72 @@
+PROPRIETARY SOFTWARE LICENSE - ALL RIGHTS RESERVED
+
+Copyright (c) 2026 Moyet. All rights reserved.
+
+1. DEFINITIONS
+"Software" means everything in this repository and in any build of it: source
+code, object code, user-interface and interaction designs (including the
+scrub-ruler time picker and its behaviour), visual designs, sound effects,
+graphics, text, build files and documentation, but not Third-Party Materials.
+"Third-Party Materials" means components, libraries, logos, trademarks and other
+works that belong to someone else and are used under their own terms.
+"Owner" means the copyright holder named above.
+
+2. OWNERSHIP
+The Software is original work of the Owner and is protected by copyright and
+other intellectual-property laws. The Owner keeps all right, title and interest
+in it. No rights are granted except those expressly stated in this license.
+
+3. NO LICENSE TO THE SOURCE
+Having access to this repository or to a copy of the Software does not give you
+any right to use it. Without the Owner's prior written permission you may not:
+  a) copy, reproduce or republish the Software or any part of it;
+  b) modify, adapt, translate or create derivative works from it;
+  c) distribute, sell, rent, lease, lend, sublicense or otherwise make it
+     available to anyone else;
+  d) copy or imitate its designs, interaction behaviour or sound effects in
+     another product;
+  e) reverse engineer, decompile or disassemble it, except to the extent the
+     law allows despite this restriction;
+  f) remove or change any copyright or licensing notice;
+  g) use the Software, or anything made from it, to train, fine-tune or
+     evaluate machine-learning models, or to build a competing product.
+
+4. END USERS
+If the Owner distributes a built copy of the application, each person who
+obtains it from the Owner's official distribution channel receives a personal,
+non-exclusive, non-transferable, revocable license to install it on devices they
+own or control and to use it for its intended purpose. All of the restrictions
+in section 3 still apply.
+
+5. THIRD-PARTY MATERIALS
+Third-Party Materials are not covered by this license. They remain the property
+of their owners and are used under their own terms, including any open-source
+notices shown in the application. Product names, logos and trademarks of other
+companies belong to those companies.
+
+6. TERMINATION
+Any breach of this license ends your rights under it immediately and without
+notice. You must then stop using the Software and delete all copies.
+
+7. NO WARRANTY
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NON-INFRINGEMENT.
+
+8. LIMITATION OF LIABILITY
+TO THE FULLEST EXTENT THE LAW ALLOWS, THE OWNER IS NOT LIABLE FOR ANY INDIRECT,
+INCIDENTAL, SPECIAL OR CONSEQUENTIAL DAMAGES, OR FOR LOSS OF DATA OR PROFITS,
+ARISING FROM THE SOFTWARE OR ITS USE.
+
+9. REMEDIES
+Unauthorised use would cause the Owner harm that money alone cannot repair, so
+the Owner may seek an injunction and any other remedy available by law, in
+addition to damages.
+
+10. GENERAL
+This license is governed by the laws of the Federal Democratic Republic of
+Ethiopia, and the courts of Addis Ababa, Ethiopia have exclusive jurisdiction. If any part of it is found
+unenforceable, the rest stays in force. This is the entire agreement about the
+Software; only a written document signed by the Owner can change it.
+
+To ask for permission or a commercial license, contact: moyet.apps@gmail.com
