@@ -47,6 +47,20 @@ jobs:
           gh release create "build-${{ github.run_number }}" "$BUILD_DIR"/app/build/outputs/apk/release/*.apk \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Build ${{ github.run_number }}" --notes-file "$notes"
+      - name: Send update push
+        if: github.ref == 'refs/heads/main'
+        # A failed push must not fail a build that is already released.
+        continue-on-error: true
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ] || [ ! -f "$BUILD_DIR/tools/send_update_push.py" ]; then
+            echo "::warning::Push skipped: secret or script missing"
+            exit 0
+          fi
+          python3 -m venv "$RUNNER_TEMP/push"
+          "$RUNNER_TEMP/push/bin/pip" install -q google-auth requests
+          "$RUNNER_TEMP/push/bin/python" "$BUILD_DIR/tools/send_update_push.py"
       - name: Keep only the latest 3 builds
         if: github.ref == 'refs/heads/main'
         env:
@@ -57,7 +71,7 @@ jobs:
             | while read -r tag; do
                 gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
               done
-          
+
       - name: Keep only the latest 5 workflow runs
         if: always() && github.ref == 'refs/heads/main'
         env:
